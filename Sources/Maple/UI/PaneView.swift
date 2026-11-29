@@ -527,7 +527,7 @@ final class PaneView: NSView, NSMenuDelegate {
         // 4. 预览模式切换按钮（右下角，内置图标）
         previewButton.translatesAutoresizingMaskIntoConstraints = false
         previewButton.image = Theme.previewPaneIcon
-        previewButton.toolTip = "显示/隐藏右侧预览窗格".localized
+        previewButton.toolTip = "\("显示/隐藏右侧预览窗格".localized) (⇧⌘P)"
         previewButton.target = self
         previewButton.action = #selector(previewButtonClicked)
         statusBar.addSubview(previewButton)
@@ -1145,6 +1145,10 @@ final class PaneView: NSView, NSMenuDelegate {
     // MARK: - 预览模式控制
 
     @objc private func previewButtonClicked() {
+        togglePreviewPane()
+    }
+
+    @objc func togglePreviewPane() {
         let current = AppSettings.isPreviewPaneVisible(for: viewMode)
         let newVisible = !current
         AppSettings.setPreviewPaneVisible(newVisible, for: viewMode)
@@ -1809,7 +1813,23 @@ final class PaneView: NSView, NSMenuDelegate {
                         trashedMapping.append((original: url, trash: inTrash))
                     }
                 } catch {
-                    if firstError == nil { firstError = error }
+                    // 若系统 API 因文件夹内含受保护/锁定项而失败，回退通过 Finder 移入废纸篓
+                    let escapedPath = url.path.replacingOccurrences(of: "\\", with: "\\\\")
+                                              .replacingOccurrences(of: "\"", with: "\\\"")
+                    let script = """
+                    tell application "Finder"
+                        try
+                            delete (POSIX file "\(escapedPath)" as alias)
+                        end try
+                    end tell
+                    """
+                    if let appleScript = NSAppleScript(source: script) {
+                        var err: NSDictionary?
+                        appleScript.executeAndReturnError(&err)
+                    }
+                    if FileManager.default.fileExists(atPath: url.path) {
+                        if firstError == nil { firstError = error }
+                    }
                 }
             }
 

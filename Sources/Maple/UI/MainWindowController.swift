@@ -511,6 +511,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, QLPrevie
         sidebarSplitterRef?.isHidden = sidebar.isHidden
     }
 
+    @objc func togglePreviewAction() {
+        pane()?.togglePreviewPane()
+    }
+
     func nextPane() {
         guard workspace.panes.count > 1 else { return }
         let panes = workspace.panes

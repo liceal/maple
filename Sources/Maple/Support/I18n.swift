@@ -64,6 +64,7 @@ public final class I18n {
     // MARK: - 词条对照字典表
     private let translations: [AppLanguage: [String: String]] = [
         .en: [
+            "显示 / 隐藏右侧预览窗格": "Show / Hide Preview Pane",
             "用于完整同步访达标签、访问废纸篓及全局搜索受保护目录（可选）": "Syncs full Finder sidebar tags, Trash access, and global search in protected folders (optional)",
             "权限影响与取舍说明": "Permission Impact & Trade-offs",
             "Maple 严格遵循 macOS 隐私机制，所有权限均按需开启，您可以根据需要自行决定是否授权。": "Maple strictly follows macOS privacy controls. All permissions are optional so you can decide what to grant.",
@@ -563,6 +564,7 @@ public final class I18n {
 
         ],
         .zhHant: [
+            "显示 / 隐藏右侧预览窗格": "顯示 / 隱藏右側預覽窗格",
             "用于完整同步访达标签、访问废纸篓及全局搜索受保护目录（可选）": "用於完整同步訪達標籤、存取垃圾桶及全域搜尋受保護目錄（可選）",
             "权限影响与取舍说明": "權限影響與取捨說明",
             "Maple 严格遵循 macOS 隐私机制，所有权限均按需开启，您可以根据需要自行决定是否授权。": "Maple 嚴格遵循 macOS 隱私機制，所有權限均按需開啟，您可依需求自行決定是否授權。",
@@ -1062,6 +1064,7 @@ public final class I18n {
 
         ],
         .ja: [
+            "显示 / 隐藏右侧预览窗格": "プレビューペインを表示 / 非表示",
             "用于完整同步访达标签、访问废纸篓及全局搜索受保护目录（可选）": "Finderタグの完全同期、ゴミ箱の表示、保護フォルダのグローバル検索に使用（任意）",
             "权限影响与取舍说明": "権限の影響と選択について",
             "Maple 严格遵循 macOS 隐私机制，所有权限均按需开启，您可以根据需要自行决定是否授权。": "Maple は macOS のプライバシー保護に準拠しています。すべての権限は任意のため、必要に応じてご判断ください。",

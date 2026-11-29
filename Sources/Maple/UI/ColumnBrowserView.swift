@@ -71,6 +71,10 @@ final class ColumnBrowserView: NSView {
     /// 当前活动列对应的目录 URL（右键新建文件、粘贴、打开终端等操作的实际目标目录）。
     var activeColumnURL: URL {
         if columns.indices.contains(activeColumn) {
+            let selected = columns[activeColumn].selectedItems
+            if selected.count == 1, let first = selected.first, first.isNavigable {
+                return first.url
+            }
             return columns[activeColumn].url
         }
         return rootURL
@@ -439,7 +443,9 @@ final class ColumnBrowserView: NSView {
             next.reload(showHidden: AppSettings.showHidden, sort: sortField, ascending: ascending)
             columns.append(next)
             board.addSubview(next)
-            activeColumn = index + 1
+            // 保持 activeColumn 在当前高亮选中文件夹的列（index），
+            // 避免 updateLocation() 因右侧新展开的子列尚无选中项而把 currentItem 清空导致 ⌘⌫ / ⌘C / ⌘D 失效。
+            activeColumn = index
             if isPreviewEnabled {
                 syncPreview(items: [], scrollToVisible: false)
             }
@@ -681,7 +687,16 @@ final class ColumnBrowserView: NSView {
 
     var selectedItems: [FileItem] {
         guard columns.indices.contains(activeColumn) else { return [] }
-        return columns[activeColumn].selectedItems
+        let items = columns[activeColumn].selectedItems
+        if !items.isEmpty {
+            return items
+        }
+        // 选中文件夹后焦点列自动推进到右侧新展开的子目录列（此时子目录列尚无选中项），
+        // 若 currentItem 仍指向父列选中的文件夹，则返回父列的选中项，保证 ⌘⌫ / ⌘C / ⌘D 等操作生效。
+        if currentItem != nil, activeColumn > 0 {
+            return columns[activeColumn - 1].selectedItems
+        }
+        return []
     }
 
     /// 当前活动列的项目数（状态栏用，避免一直显示根目录的项目数）。

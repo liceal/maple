@@ -392,6 +392,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(viewMenu, "查看显示选项…", #selector(showDisplayOptionsAction), "j", [.command])
         add(viewMenu, "显示隐藏文件", #selector(toggleHiddenAction), ".", [.command, .shift])
         add(viewMenu, "切换侧栏", #selector(toggleSidebarAction), "s", [.command, .option])
+        add(viewMenu, "显示/隐藏右侧预览窗格", #selector(togglePreviewAction), "p", [.command, .shift])
 
         // 前往
         let goItem = NSMenuItem()
@@ -652,6 +653,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func toggleSidebarAction() {
         activeController?.toggleSidebar()
+    }
+
+    @objc private func togglePreviewAction() {
+        activeController?.togglePreviewAction()
     }
 
     @objc private func nextPaneAction() {

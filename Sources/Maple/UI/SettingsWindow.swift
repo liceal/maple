@@ -801,6 +801,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTableViewDat
             ("⌘] / ⌘→ / 鼠标侧键", "前进至下一级历史".localized),
             ("⌘1 / ⌘2 / ⌘3", "切换 列表 / 图标 / 分栏 视图".localized),
             ("⌘⇧.", "显示 / 隐藏隐藏文件".localized),
+            ("⇧⌘P", "显示 / 隐藏右侧预览窗格".localized),
             ("⌘⌫", "将选中项移至废纸篓".localized),
             ("⌥⌘C", "拷贝选中文件完整路径".localized),
             ("⌥⌘T", "在终端中打开当前目录".localized),
