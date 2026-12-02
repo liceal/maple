@@ -5,8 +5,10 @@
 
 <br />
 
-<!-- 实时全版本下载量统计徽章 -->
+<!-- 实时下载量与版本统计徽章 -->
 [![Downloads](https://img.shields.io/github/downloads/liceal/maple/total.svg?style=flat-square&logo=github&color=c2531a&label=Downloads)](https://github.com/liceal/maple/releases)
+&nbsp;
+[![Latest Downloads](https://img.shields.io/github/downloads/liceal/maple/latest/total.svg?style=flat-square&logo=github&color=a04a1e&label=Latest%20Downloads)](https://github.com/liceal/maple/releases/latest)
 &nbsp;
 [![Latest Release](https://img.shields.io/github/v/release/liceal/maple?style=flat-square&color=733c19)](https://github.com/liceal/maple/releases/latest)
 
