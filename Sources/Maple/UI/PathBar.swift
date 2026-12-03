@@ -1273,7 +1273,115 @@ extension PathBar: NSTextFieldDelegate {
             commitEditing()
             return true
         }
+        if commandSelector == #selector(NSResponder.insertTab(_:)) {
+            autocompletePath(in: textView)
+            return true
+        }
         return false
+    }
+
+    /// 地址栏 `Tab` 路径自动补全（支持 `~`、绝对/相对路径，优先补全目录并保留 `⌘Z` 撤销能力）。
+    private func autocompletePath(in textView: NSTextView) {
+        let raw = textView.string
+        guard !raw.isEmpty else { NSSound.beep(); return }
+
+        if raw == "~" {
+            applyAutocompletion("~/", in: textView)
+            return
+        }
+
+        let dirDisplayPrefix: String
+        let namePrefix: String
+        let searchDirURL: URL
+
+        if let slashIdx = raw.lastIndex(of: "/") {
+            let afterSlash = raw.index(after: slashIdx)
+            dirDisplayPrefix = String(raw[..<afterSlash])
+            namePrefix = String(raw[afterSlash...])
+            let expandedDir = (dirDisplayPrefix as NSString).expandingTildeInPath
+            if expandedDir.hasPrefix("/") {
+                searchDirURL = URL(fileURLWithPath: expandedDir)
+            } else {
+                searchDirURL = url.appendingPathComponent(expandedDir)
+            }
+        } else {
+            dirDisplayPrefix = ""
+            namePrefix = raw
+            searchDirURL = url
+        }
+
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(atPath: searchDirURL.path) else {
+            NSSound.beep()
+            return
+        }
+
+        let includeHidden = namePrefix.hasPrefix(".")
+        let lowerPrefix = namePrefix.lowercased()
+        let matched = entries
+            .filter { name in
+                if !includeHidden && name.hasPrefix(".") { return false }
+                return lowerPrefix.isEmpty || name.lowercased().hasPrefix(lowerPrefix)
+            }
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+
+        // 优先匹配文件夹，若无匹配文件夹再回退到所有匹配项
+        let dirMatches = matched.filter { name in
+            var isDir: ObjCBool = false
+            return fm.fileExists(atPath: searchDirURL.appendingPathComponent(name).path, isDirectory: &isDir) && isDir.boolValue
+        }
+        let candidates = dirMatches.isEmpty ? matched : dirMatches
+        guard let first = candidates.first else {
+            NSSound.beep()
+            return
+        }
+
+        let completedName: String
+        let appendSlash: Bool
+        if candidates.count == 1 {
+            completedName = first
+            var isDir: ObjCBool = false
+            appendSlash = fm.fileExists(atPath: searchDirURL.appendingPathComponent(first).path, isDirectory: &isDir) && isDir.boolValue
+        } else {
+            let common = longestCommonPrefix(of: candidates)
+            if common.count > namePrefix.count {
+                completedName = common
+                appendSlash = false
+            } else {
+                completedName = first
+                var isDir: ObjCBool = false
+                appendSlash = fm.fileExists(atPath: searchDirURL.appendingPathComponent(first).path, isDirectory: &isDir) && isDir.boolValue
+            }
+        }
+
+        let completed = dirDisplayPrefix + completedName + (appendSlash ? "/" : "")
+        if completed == raw {
+            NSSound.beep()
+            return
+        }
+        applyAutocompletion(completed, in: textView)
+    }
+
+    private func applyAutocompletion(_ completed: String, in textView: NSTextView) {
+        let fullRange = NSRange(location: 0, length: (textView.string as NSString).length)
+        if textView.shouldChangeText(in: fullRange, replacementString: completed) {
+            textView.replaceCharacters(in: fullRange, with: completed)
+            textView.didChangeText()
+            let end = (completed as NSString).length
+            textView.selectedRange = NSRange(location: end, length: 0)
+        }
+    }
+
+    private func longestCommonPrefix(of strings: [String]) -> String {
+        guard let first = strings.first else { return "" }
+        var prefix = first
+        for item in strings.dropFirst() {
+            while !prefix.isEmpty && !item.lowercased().hasPrefix(prefix.lowercased()) {
+                prefix.removeLast()
+            }
+            if prefix.isEmpty { break }
+        }
+        return prefix
     }
 
     func controlTextDidEndEditing(_ obj: Notification) {

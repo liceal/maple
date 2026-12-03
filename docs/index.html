@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Maple - macOS 多窗格文件管理器</title>
+    <title>Maple - macOS 访达平替 · 多窗格文件管理器</title>
     <link rel="icon" type="image/png" href="assets/app_icon.png">
     <link rel="shortcut icon" href="favicon.ico">
     <link rel="apple-touch-icon" href="assets/app_icon.png">
@@ -155,10 +155,10 @@
                 <h1 class="text-4xl sm:text-5xl font-black sdv-title-text tracking-tight">Maple</h1>
             </div>
             <p data-i18n="hero_tagline" class="text-sm sm:text-base font-bold text-[#683315] mb-2 max-w-xl leading-relaxed">
-                为 macOS 打造的极速、原生多窗格文件管理器，让每一次整理都游刃有余。
+                macOS 原生访达平替——极速多窗格文件管理器，让每一次整理都游刃有余。
             </p>
             <p data-i18n="hero_meta" class="text-xs font-medium text-[#733c19]/80 mb-6">
-                免费开源 · 支持 macOS 13+ · 原生 Swift + AppKit
+                访达平替 · 免费开源 · 支持 macOS 13+ · 原生 Swift + AppKit
             </p>
 
             <!-- 下载按钮组 (直链极速下载) -->
@@ -196,17 +196,15 @@
                 </div>
             </div>
 
-            <!-- 主视觉产品预览图占位区（后续可替换为 <img src="assets/hero-preview.png">） -->
+            <!-- 主视觉产品整体演示视频 -->
             <div class="w-full sdv-quiet-card p-2 sm:p-3">
-                <div class="w-full aspect-[16/10] rounded-lg border-2 border-dashed border-[#8f5024]/45 bg-[#fdf5e6]/70 flex flex-col items-center justify-center gap-2 text-[#733c19]/70 p-6">
-                    <span class="text-3xl select-none">🖼️</span>
-                    <p data-i18n="media_hero_placeholder" class="text-xs sm:text-sm font-bold">主视觉界面截图 / 演示动图占位区</p>
-                    <span class="text-[11px] font-mono opacity-75">assets/hero-preview.png (建议 16:10)</span>
-                </div>
+                <video src="assets/hero-demo.mp4"
+                       autoplay loop muted playsinline controls preload="metadata"
+                       class="w-full rounded-lg block bg-black/5 shadow-sm"></video>
             </div>
         </section>
 
-        <!-- =================== 2. 核心功能图文展示区（参考 Input Source Pro 三大亮点） =================== -->
+        <!-- =================== 2. 核心功能图文展示区 =================== -->
         <section class="w-full space-y-12 text-left">
 
             <!-- 亮点 1：多窗格自由分栏与跨窗拖拽 -->
@@ -215,51 +213,14 @@
                     <span class="inline-block px-2.5 py-0.5 rounded-full bg-[#ecd2af] border border-[#8f5024]/50 text-[11px] font-bold text-[#54270f]" data-i18n="showcase1_badge">多窗格协作</span>
                     <h2 data-i18n="showcase1_title" class="text-xl sm:text-2xl font-black text-[#54270f] leading-snug">一窗多格，拖拽归档行云流水</h2>
                     <p data-i18n="showcase1_desc" class="text-xs sm:text-sm text-[#733c19]/90 leading-relaxed font-medium">
-                        支持左右双栏、上下两行、四宫格等多种布局预设一键切换。告别来回切换访达窗口的繁琐，文件跨目录对比、拖拽、拷贝一气呵成。
+                        支持左右双栏、上下两行、三窗格、四宫格等多种布局预设一键切换。告别来回切换访达窗口的繁琐，文件跨目录对比、拖拽、拷贝一气呵成。
                     </p>
                 </div>
                 <div class="md:col-span-7">
-                    <div class="w-full aspect-[16/10] rounded-lg border-2 border-dashed border-[#8f5024]/45 bg-[#fdf5e6]/70 flex flex-col items-center justify-center gap-1.5 text-[#733c19]/70 p-4 text-center">
-                        <span class="text-2xl select-none">🗂️</span>
-                        <p data-i18n="media_showcase1_placeholder" class="text-xs font-bold">多窗格分栏与拖拽演示 GIF / 截图占位</p>
-                        <span class="text-[10px] font-mono opacity-75">assets/demo-multipane.gif</span>
-                    </div>
-                </div>
-            </div>
-
-            <!-- 亮点 2：三视图切换、即时预览与实时缩放 -->
-            <div class="sdv-quiet-card p-5 sm:p-7 grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
-                <div class="md:col-span-7 order-2 md:order-1">
-                    <div class="w-full aspect-[16/10] rounded-lg border-2 border-dashed border-[#8f5024]/45 bg-[#fdf5e6]/70 flex flex-col items-center justify-center gap-1.5 text-[#733c19]/70 p-4 text-center">
-                        <span class="text-2xl select-none">👀</span>
-                        <p data-i18n="media_showcase2_placeholder" class="text-xs font-bold">三视图切换与右侧预览面板演示占位</p>
-                        <span class="text-[10px] font-mono opacity-75">assets/demo-views.gif</span>
-                    </div>
-                </div>
-                <div class="md:col-span-5 order-1 md:order-2 space-y-2.5">
-                    <span class="inline-block px-2.5 py-0.5 rounded-full bg-[#ecd2af] border border-[#8f5024]/50 text-[11px] font-bold text-[#54270f]" data-i18n="showcase2_badge">视图与预览</span>
-                    <h2 data-i18n="showcase2_title" class="text-xl sm:text-2xl font-black text-[#54270f] leading-snug">三视图随心切换，所见即所得</h2>
-                    <p data-i18n="showcase2_desc" class="text-xs sm:text-sm text-[#733c19]/90 leading-relaxed font-medium">
-                        完整还原访达列表、图标与经典分栏视图，搭配右下角实时尺寸滑块（支持键盘方向键微调）与右侧高清预览面板，图片、音视频及元信息一目了然。
-                    </p>
-                </div>
-            </div>
-
-            <!-- 亮点 3：彩色标签、极速搜索与远程挂载 -->
-            <div class="sdv-quiet-card p-5 sm:p-7 grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
-                <div class="md:col-span-5 space-y-2.5">
-                    <span class="inline-block px-2.5 py-0.5 rounded-full bg-[#ecd2af] border border-[#8f5024]/50 text-[11px] font-bold text-[#54270f]" data-i18n="showcase3_badge">高效工作流</span>
-                    <h2 data-i18n="showcase3_title" class="text-xl sm:text-2xl font-black text-[#54270f] leading-snug">彩色标签、瞬时搜索与远程直连</h2>
-                    <p data-i18n="showcase3_desc" class="text-xs sm:text-sm text-[#733c19]/90 leading-relaxed font-medium">
-                        右键单点即可标记与取消彩色标签，侧边栏一键按标签聚合；内置毫秒级本地文件检索，并支持 ⌘K 直连 SMB / FTP / WebDAV / SFTP 服务器。
-                    </p>
-                </div>
-                <div class="md:col-span-7">
-                    <div class="w-full aspect-[16/10] rounded-lg border-2 border-dashed border-[#8f5024]/45 bg-[#fdf5e6]/70 flex flex-col items-center justify-center gap-1.5 text-[#733c19]/70 p-4 text-center">
-                        <span class="text-2xl select-none">🏷️</span>
-                        <p data-i18n="media_showcase3_placeholder" class="text-xs font-bold">标签标记、搜索与服务器连接演示占位</p>
-                        <span class="text-[10px] font-mono opacity-75">assets/demo-workflow.gif</span>
-                    </div>
+                    <img src="assets/demo-multipane.gif"
+                         alt="Maple multi-pane drag and drop"
+                         loading="lazy"
+                         class="w-full rounded-lg block border border-[#8f5024]/25 shadow-sm">
                 </div>
             </div>
 
@@ -334,28 +295,18 @@
     <script>
         const i18n = {
             'zh-CN': {
-                title: 'Maple - macOS 多窗格文件管理器',
-                hero_tagline: '为 macOS 打造的极速、原生多窗格文件管理器，让每一次整理都游刃有余。',
-                hero_meta: '免费开源 · 支持 macOS 13+ · 原生 Swift + AppKit',
+                title: 'Maple - macOS 访达平替 · 多窗格文件管理器',
+                hero_tagline: 'macOS 原生访达平替——极速多窗格文件管理器，让每一次整理都游刃有余。',
+                hero_meta: '访达平替 · 免费开源 · 支持 macOS 13+ · 原生 Swift + AppKit',
                 btn_m: 'macOS (Apple Silicon / arm64)',
                 btn_m_sub: 'M系列芯片 · 64 位 ARM',
                 btn_intel: 'macOS (Intel / x86_64)',
                 btn_intel_sub: 'Intel 处理器 · 64 位 x86',
                 copy_btn: '复制',
                 copied: '已复制!',
-                media_hero_placeholder: '主视觉界面截图 / 演示动图占位区',
                 showcase1_badge: '多窗格协作',
                 showcase1_title: '一窗多格，拖拽归档行云流水',
-                showcase1_desc: '支持左右双栏、上下两行、四宫格等多种布局预设一键切换。告别来回切换访达窗口的繁琐，文件跨目录对比、拖拽、拷贝一气呵成。',
-                media_showcase1_placeholder: '多窗格分栏与拖拽演示 GIF / 截图占位',
-                showcase2_badge: '视图与预览',
-                showcase2_title: '三视图随心切换，所见即所得',
-                showcase2_desc: '完整还原访达列表、图标与经典分栏视图，搭配右下角实时尺寸滑块（支持键盘方向键微调）与右侧高清预览面板，图片、音视频及元信息一目了然。',
-                media_showcase2_placeholder: '三视图切换与右侧预览面板演示占位',
-                showcase3_badge: '高效工作流',
-                showcase3_title: '彩色标签、瞬时搜索与远程直连',
-                showcase3_desc: '右键单点即可标记与取消彩色标签，侧边栏一键按标签聚合；内置毫秒级本地文件检索，并支持 ⌘K 直连 SMB / FTP / WebDAV / SFTP 服务器。',
-                media_showcase3_placeholder: '标签标记、搜索与服务器连接演示占位',
+                showcase1_desc: '支持左右双栏、上下两行、三窗格、四宫格等多种布局预设一键切换。告别来回切换访达窗口的繁琐，文件跨目录对比、拖拽、拷贝一气呵成。',
                 features_heading: '功能',
                 feat_native_title: '纯粹原生与瞬时响应',
                 feat_native_desc: '纯 Swift + AppKit 打造，无 Electron 内存包袱，冷启动与目录切换丝滑流畅。',
@@ -375,28 +326,18 @@
                 footer: '🍁 Maple Contributors · 2026 · MIT License'
             },
             'en': {
-                title: 'Maple - macOS Multi-Pane File Manager',
-                hero_tagline: 'A fast, native multi-pane file manager crafted for macOS — keep every file workflow effortless.',
-                hero_meta: 'Free & Open Source · macOS 13+ · Native Swift + AppKit',
+                title: 'Maple - Native Finder Replacement & Multi-Pane File Manager',
+                hero_tagline: 'A fast, native Finder replacement for macOS — multi-pane file management that keeps every workflow effortless.',
+                hero_meta: 'Finder Replacement · Free & Open Source · macOS 13+ · Native Swift + AppKit',
                 btn_m: 'macOS (Apple Silicon / arm64)',
                 btn_m_sub: 'Apple Silicon (M Series) · 64-bit ARM',
                 btn_intel: 'macOS (Intel / x86_64)',
                 btn_intel_sub: 'Intel Processor · 64-bit x86',
                 copy_btn: 'Copy',
                 copied: 'Copied!',
-                media_hero_placeholder: 'Hero App Screenshot / Demo GIF Placeholder',
                 showcase1_badge: 'Multi-Pane Flow',
                 showcase1_title: 'Multiple Panes, Effortless Drag & Drop',
-                showcase1_desc: 'Switch between dual-column, dual-row, and quad-grid layouts in one click. Compare folders side by side and move or copy files without juggling windows.',
-                media_showcase1_placeholder: 'Multi-Pane Layout & Drag-and-Drop GIF / Screenshot Placeholder',
-                showcase2_badge: 'Views & Preview',
-                showcase2_title: 'Three Classic Views with Live Preview',
-                showcase2_desc: 'List, Icon, and Column views that feel right at home on macOS, paired with a live size slider (keyboard-adjustable) and an instant metadata & media preview pane.',
-                media_showcase2_placeholder: 'View Modes & Preview Pane GIF / Screenshot Placeholder',
-                showcase3_badge: 'Power Workflow',
-                showcase3_title: 'Color Tags, Instant Search & Remote Servers',
-                showcase3_desc: 'Toggle color tags from the right-click bar and filter from the sidebar; search local files in milliseconds, and mount SMB / FTP / WebDAV / SFTP servers via ⌘K.',
-                media_showcase3_placeholder: 'Color Tags, Search & Server Connect Placeholder',
+                showcase1_desc: 'Switch between dual-column, dual-row, triple-pane, and quad-grid layouts in one click. Compare folders side by side and move or copy files without juggling windows.',
                 features_heading: 'Features',
                 feat_native_title: 'Pure Native & Instant',
                 feat_native_desc: 'Built with Swift + AppKit with zero Electron overhead — instant launch and fluid scrolling.',
@@ -416,28 +357,18 @@
                 footer: '🍁 Maple Contributors · 2026 · MIT License'
             },
             'zh-TW': {
-                title: 'Maple - macOS 多視窗檔案管理器',
-                hero_tagline: '為 macOS 打造的極速、原生多視窗檔案管理器，讓每一次整理都遊刃有餘。',
-                hero_meta: '免費開源 · 支援 macOS 13+ · 原生 Swift + AppKit',
+                title: 'Maple - macOS 訪達平替 · 多視窗檔案管理器',
+                hero_tagline: 'macOS 原生訪達平替——極速多視窗檔案管理器，讓每一次整理都遊刃有餘。',
+                hero_meta: '訪達平替 · 免費開源 · 支援 macOS 13+ · 原生 Swift + AppKit',
                 btn_m: 'macOS (Apple Silicon / arm64)',
                 btn_m_sub: 'M系列晶片 · 64 位元 ARM',
                 btn_intel: 'macOS (Intel / x86_64)',
                 btn_intel_sub: 'Intel 處理器 · 64 位元 x86',
                 copy_btn: '複製',
                 copied: '已複製!',
-                media_hero_placeholder: '主視覺介面截圖 / 演示動圖預留區',
                 showcase1_badge: '多視窗協同',
                 showcase1_title: '一窗多格，拖放歸檔行雲流水',
-                showcase1_desc: '支援左右雙欄、上下兩行、四宮格等多種佈局預設一鍵切換。告別來回切換訪達視窗的繁瑣，跨目錄對比、拖放、拷貝一氣呵成。',
-                media_showcase1_placeholder: '多視窗分欄與拖放演示 GIF / 截圖預留',
-                showcase2_badge: '檢視與預覽',
-                showcase2_title: '三種檢視隨心切換，所見即所得',
-                showcase2_desc: '完整還原訪達列表、圖示與經典分欄檢視，搭配右下角即時尺寸滑桿（支援鍵盤方向鍵微調）與右側高清預覽面板，媒體與中繼資料一目瞭然。',
-                media_showcase2_placeholder: '三種檢視切換與右側預覽面板演示預留',
-                showcase3_badge: '高效工作流',
-                showcase3_title: '彩色標籤、瞬時搜尋與遠端直連',
-                showcase3_desc: '右鍵單點即可標記與取消彩色標籤，側邊欄一鍵依標籤聚合；內建毫秒級本機檔案檢索，並支援 ⌘K 直連 SMB / FTP / WebDAV / SFTP 伺服器。',
-                media_showcase3_placeholder: '標籤標記、搜尋與伺服器連線演示預留',
+                showcase1_desc: '支援左右雙欄、上下兩行、三視窗、四宮格等多種佈局預設一鍵切換。告別來回切換訪達視窗的繁瑣，跨目錄對比、拖放、拷貝一氣呵成。',
                 features_heading: '功能',
                 feat_native_title: '純粹原生與瞬時響應',
                 feat_native_desc: '純 Swift + AppKit 打造，無 Electron 記憶體負擔，冷啟動與目錄切換絲滑流暢。',
@@ -457,28 +388,18 @@
                 footer: '🍁 Maple Contributors · 2026 · MIT License'
             },
             'ja': {
-                title: 'Maple - macOS マルチペイン・ファイルマネージャー',
-                hero_tagline: 'macOS のために作られた高速・ネイティブなマルチペイン・ファイルマネージャー。',
-                hero_meta: '無料・オープンソース · macOS 13+ 対応 · Swift + AppKit',
+                title: 'Maple - macOS ネイティブ Finder 代替・マルチペインファイルマネージャー',
+                hero_tagline: 'macOS のためのネイティブ Finder 代替——高速マルチペインでファイル整理をもっと快適に。',
+                hero_meta: 'Finder 代替 · 無料・オープンソース · macOS 13+ 対応 · Swift + AppKit',
                 btn_m: 'macOS (Apple Silicon / arm64)',
                 btn_m_sub: 'Apple Silicon (Mシリーズ) · 64ビット ARM',
                 btn_intel: 'macOS (Intel / x86_64)',
                 btn_intel_sub: 'Intel プロセッサ · 64ビット x86',
                 copy_btn: 'コピー',
                 copied: 'コピー完了!',
-                media_hero_placeholder: 'メイン画面スクリーンショット / デモGIF プレースホルダー',
                 showcase1_badge: 'マルチペイン',
                 showcase1_title: '1つのウィンドウで複数ペインを自在に',
-                showcase1_desc: '左右2分割、上下2分割、4グリッドなど多彩なレイアウトをワンクリックで切り替え。ウィンドウを行き来せずにドラッグ＆ドロップや比較が完結します。',
-                media_showcase1_placeholder: 'マルチペイン分割とドラッグ操作デモGIF プレースホルダー',
-                showcase2_badge: '表示とプレビュー',
-                showcase2_title: '3つの表示モードとリアルタイムプレビュー',
-                showcase2_desc: 'リスト・アイコン・カラム表示に完全対応。キーボード操作対応のサイズスライダーと右側の詳細プレビューパネルで、メディアやメタデータを即座に確認できます。',
-                media_showcase2_placeholder: '表示モード切替とプレビューパネルデモ プレースホルダー',
-                showcase3_badge: 'ワークフロー',
-                showcase3_title: 'カラータグ、高速検索、サーバー接続',
-                showcase3_desc: '右クリックメニューからカラータグをワンクリックで付与・解除し、サイドバーで絞り込み。高速なローカル検索と ⌘K での SMB / FTP / WebDAV / SFTP 接続も備えています。',
-                media_showcase3_placeholder: 'タグ・検索・サーバー接続デモ プレースホルダー',
+                showcase1_desc: '左右2分割、上下2分割、3ペイン、4グリッドなど多彩なレイアウトをワンクリックで切り替え。ウィンドウを行き来せずにドラッグ＆ドロップや比較が完結します。',
                 features_heading: '機能',
                 feat_native_title: '純粋ネイティブ＆高速動作',
                 feat_native_desc: 'Swift + AppKit による純ネイティブ設計。メモリ消費を抑え、軽快に動作します。',

@@ -89,12 +89,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     return false
                 }()
 
-                let isUndoKey = ((flags == [.control] || flags == [.command]) && chars == "z")
+                let lowerChars = chars.lowercased()
+                let isUndoKey = ((flags == [.control] || flags == [.command]) && lowerChars == "z")
+                let isRedoKey = ((flags == [.control, .shift] || flags == [.command, .shift]) && lowerChars == "z")
                 if isUndoKey {
-                    if isEditingText {
-                        if NSApp.sendAction(Selector(("undo:")), to: nil, from: nil) {
-                            return nil
-                        }
+                    if self?.performTextUndoRedo(isRedo: false) == true {
+                        return nil
                     }
                     if self?.activeController?.isSidebarFocused() == true {
                         if self?.activeController?.sidebar.undoTagDeletion() == true {
@@ -105,14 +105,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         self?.activeController?.workspace.undoAction()
                         return nil
                     }
-                } else if flags == [.control, .shift] && chars == "z" {
-                    if isEditingText {
-                        if NSApp.sendAction(Selector(("redo:")), to: nil, from: nil) {
-                            return nil
-                        }
+                } else if isRedoKey {
+                    if self?.performTextUndoRedo(isRedo: true) == true {
+                        return nil
                     }
-                    self?.activeController?.workspace.redoAction()
-                    return nil
+                    if flags == [.control, .shift] {
+                        self?.activeController?.workspace.redoAction()
+                        return nil
+                    }
                 }
 
                 // 前进与后退快捷键（保持与浏览器一致）：
@@ -348,6 +348,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(fileMenu, "重命名", #selector(renameAction), "", [])
         add(fileMenu, "制作副本", #selector(duplicateAction), "d", [.command])
         add(fileMenu, "移到废纸篓", #selector(trashAction), "\u{8}", [.command])
+        add(fileMenu, "立即删除…", #selector(permanentDeleteAction), "\u{8}", [.command, .option])
         fileMenu.addItem(.separator())
         add(fileMenu, "拷贝路径", #selector(copyPathAction), "c", [.command, .option])
         add(fileMenu, "在终端中打开", #selector(terminalAction), "t", [.command, .option])
@@ -544,13 +545,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func newFolderAction() { pane()?.createFolder() }
     @objc private func renameAction() { pane()?.renameSelected() }
     @objc private func trashAction() { pane()?.trashSelected() }
+    @objc private func permanentDeleteAction() { pane()?.permanentDeleteSelected() }
+
+    /// 若当前焦点在文本输入框（地址栏 / 行内重命名 / 搜索框 / 设置页等），直接驱动 Field Editor 的 `undoManager`，
+    /// 避免 `sendAction(undo:)` 沿响应链冒泡被 `PaneView.undo(_:)` 截胡。
+    private func performTextUndoRedo(isRedo: Bool) -> Bool {
+        guard let responder = NSApp.keyWindow?.firstResponder else { return false }
+        let textView: NSTextView? = (responder as? NSTextView)
+            ?? (responder as? NSTextField)?.currentEditor() as? NSTextView
+        guard let textView else { return false }
+        if let um = textView.undoManager {
+            if isRedo {
+                if um.canRedo { um.redo() } else { NSSound.beep() }
+            } else {
+                if um.canUndo { um.undo() } else { NSSound.beep() }
+            }
+        }
+        return true
+    }
 
     @objc private func undoMenuAction() {
-        if let responder = NSApp.keyWindow?.firstResponder,
-           (responder is NSTextView || responder is NSTextField) {
-            if NSApp.sendAction(Selector(("undo:")), to: nil, from: nil) {
-                return
-            }
+        if performTextUndoRedo(isRedo: false) {
+            return
         }
         if activeController?.isSidebarFocused() == true {
             if activeController?.sidebar.undoTagDeletion() == true {
@@ -561,11 +577,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func redoMenuAction() {
-        if let responder = NSApp.keyWindow?.firstResponder,
-           (responder is NSTextView || responder is NSTextField) {
-            if NSApp.sendAction(Selector(("redo:")), to: nil, from: nil) {
-                return
-            }
+        if performTextUndoRedo(isRedo: true) {
+            return
         }
         activeController?.workspace.redoAction()
     }

@@ -89,7 +89,13 @@ enum FileOperations {
     /// - Returns: 成功落入目标目录的文件 URL 列表
     @discardableResult
     static func transfer(urls: [URL], to destinationDirectory: URL, isCopy: Bool) -> [URL] {
-        var createdURLs: [URL] = []
+        transferWithMapping(urls: urls, to: destinationDirectory, isCopy: isCopy).map(\.destination)
+    }
+
+    /// 执行文件移动或复制操作，并返回 `(source, destination)` 映射对（便于撤销栈精确还原）。
+    @discardableResult
+    static func transferWithMapping(urls: [URL], to destinationDirectory: URL, isCopy: Bool) -> [(source: URL, destination: URL)] {
+        var movedPairs: [(source: URL, destination: URL)] = []
         let fm = FileManager.default
         let destPath = destinationDirectory.standardizedFileURL.path
 
@@ -119,12 +125,12 @@ enum FileOperations {
                 } else {
                     try fm.moveItem(at: source, to: targetURL)
                 }
-                createdURLs.append(targetURL)
+                movedPairs.append((source: source.standardizedFileURL, destination: targetURL.standardizedFileURL))
             } catch {
                 NSLog("[Maple FileOperations] Transfer failed from \(srcPath) to \(targetURL.path): \(error)")
             }
         }
-        return createdURLs
+        return movedPairs
     }
 
     /// 统一校验并执行文件重命名

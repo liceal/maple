@@ -188,6 +188,10 @@ final class PaneView: NSView, NSMenuDelegate {
         enum ActionType {
             case moveToTrash(mapping: [(original: URL, trash: URL)])
             case rename(from: URL, to: URL)
+            case move(pairs: [(from: URL, to: URL)])
+            case copy(pairs: [(source: URL, created: URL)])
+            case createFolder(url: URL)
+            case createFile(url: URL)
         }
         let type: ActionType
     }
@@ -1047,8 +1051,14 @@ final class PaneView: NSView, NSMenuDelegate {
     }
 
     private func handleDroppedFiles(_ urls: [URL], destinationDirectory: URL, isCopy: Bool) {
-        let created = FileOperations.transfer(urls: urls, to: destinationDirectory, isCopy: isCopy)
-        if !created.isEmpty {
+        let pairs = FileOperations.transferWithMapping(urls: urls, to: destinationDirectory, isCopy: isCopy)
+        let created = pairs.map(\.destination)
+        if !pairs.isEmpty {
+            if isCopy {
+                recordUndoAction(.copy(pairs: pairs.map { (source: $0.source, created: $0.destination) }))
+            } else {
+                recordUndoAction(.move(pairs: pairs.map { (from: $0.source, to: $0.destination) }))
+            }
             FileOperations.playFileAddedSound()
         }
         NotificationCenter.default.post(name: .filesDidChangeOnDisk, object: nil)
@@ -1563,12 +1573,17 @@ final class PaneView: NSView, NSMenuDelegate {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let chars = event.charactersIgnoringModifiers ?? ""
 
-        if (flags.contains(.command) || flags.contains(.control)) && chars == "z" {
+        if (flags.contains(.command) || flags.contains(.control)) && chars.lowercased() == "z" {
             if flags.contains(.shift) {
                 redoAction()
             } else {
                 undoAction()
             }
+            return true
+        }
+
+        if flags == [.command, .option] && (event.keyCode == 51 || event.keyCode == 117) {  // ⌥⌘⌫ / ⌥⌘⌦
+            permanentDeleteSelected()
             return true
         }
 
@@ -1788,6 +1803,7 @@ final class PaneView: NSView, NSMenuDelegate {
         let target = dir.appendingPathComponent(candidate, isDirectory: true).standardizedFileURL
         do {
             try fileManager.createDirectory(at: target, withIntermediateDirectories: false)
+            recordUndoAction(.createFolder(url: target))
             FileOperations.playFileAddedSound()
             reload()
             focus()
@@ -1808,6 +1824,7 @@ final class PaneView: NSView, NSMenuDelegate {
         let target = uniqueDestination(for: "未命名文件.txt").standardizedFileURL
         do {
             try Data().write(to: target)
+            recordUndoAction(.createFile(url: target))
             FileOperations.playFileAddedSound()
             reload()
             focus()
@@ -1905,7 +1922,87 @@ final class PaneView: NSView, NSMenuDelegate {
         }
     }
 
+    /// 立即永久删除（`⌥⌘⌫`，跳过废纸篓，带二次确认弹窗，与访达行为一致）。
+    @objc func permanentDeleteSelected() {
+        let targets = effectiveContextItems
+        let urls = targets.map { $0.url }
+        guard !urls.isEmpty else { return }
+
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        if urls.count == 1, let first = urls.first {
+            alert.messageText = String(format: "确定要立即删除“%@”吗？".localized, first.lastPathComponent)
+        } else {
+            alert.messageText = String(format: "确定要立即删除所选的 %d 个项目吗？".localized, urls.count)
+        }
+        alert.informativeText = "此项目将被立即删除。此操作无法撤销。".localized
+        let deleteBtn = alert.addButton(withTitle: "删除".localized)
+        deleteBtn.hasDestructiveAction = true
+        let cancelBtn = alert.addButton(withTitle: "取消".localized)
+        cancelBtn.keyEquivalent = "\u{1b}"
+
+        let runDelete: () -> Void = { [weak self] in
+            guard let self else { return }
+            FileOperations.playTrashSound()
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                guard let self else { return }
+                var deletedCount = 0
+                var firstError: Error?
+                for url in urls {
+                    do {
+                        try FileManager.default.removeItem(at: url)
+                        deletedCount += 1
+                    } catch {
+                        if firstError == nil { firstError = error }
+                    }
+                }
+                DispatchQueue.main.async {
+                    if let firstError, deletedCount == 0 {
+                        self.presentError(firstError, title: "无法删除项目".localized)
+                    } else {
+                        self.contextTargetItems.removeAll()
+                        if self.viewMode != .columns {
+                            self.clearSelection()
+                        }
+                        self.reload()
+                        self.refreshPathBar()
+                        self.selectionChanged()
+                        self.focus()
+                        NotificationCenter.default.post(name: .filesDidChangeOnDisk, object: nil)
+                    }
+                }
+            }
+        }
+
+        if let window {
+            alert.beginSheetModal(for: window) { response in
+                if response == .alertFirstButtonReturn {
+                    runDelete()
+                }
+            }
+        } else if alert.runModal() == .alertFirstButtonReturn {
+            runDelete()
+        }
+    }
+
     // MARK: - 撤销与重做
+
+    private func recordUndoAction(_ type: FileActionRecord.ActionType) {
+        undoStack.append(FileActionRecord(type: type))
+        redoStack.removeAll()
+    }
+
+    private func finishFileUndoRedo(select urls: [URL]? = nil) {
+        reload()
+        if let urls, !urls.isEmpty {
+            select(urls: Set(urls))
+        } else if viewMode != .columns {
+            clearSelection()
+        }
+        refreshPathBar()
+        selectionChanged()
+        NotificationCenter.default.post(name: .filesDidChangeOnDisk, object: nil)
+    }
 
     @objc func undo(_ sender: Any?) {
         undoAction()
@@ -1935,7 +2032,7 @@ final class PaneView: NSView, NSMenuDelegate {
 
                     var dest = original
                     if FileManager.default.fileExists(atPath: dest.path) {
-                        dest = self.uniqueDestination(for: original.lastPathComponent)
+                        dest = self.uniqueDestination(for: original.lastPathComponent, in: parent)
                     }
 
                     do {
@@ -1951,11 +2048,7 @@ final class PaneView: NSView, NSMenuDelegate {
                     if !restoredURLs.isEmpty {
                         FileOperations.playFileAddedSound()
                         self.redoStack.append(FileActionRecord(type: .moveToTrash(mapping: redoMapping)))
-                        self.reload()
-                        self.select(urls: Set(restoredURLs))
-                        self.refreshPathBar()
-                        self.selectionChanged()
-                        NotificationCenter.default.post(name: .filesDidChangeOnDisk, object: nil)
+                        self.finishFileUndoRedo(select: restoredURLs)
                     } else {
                         NSSound.beep()
                     }
@@ -1967,14 +2060,79 @@ final class PaneView: NSView, NSMenuDelegate {
                 do {
                     try FileManager.default.moveItem(at: toURL, to: fromURL)
                     redoStack.append(FileActionRecord(type: .rename(from: toURL, to: fromURL)))
-                    reload()
-                    select(urls: Set([fromURL]))
-                    refreshPathBar()
-                    selectionChanged()
-                    NotificationCenter.default.post(name: .filesDidChangeOnDisk, object: nil)
+                    finishFileUndoRedo(select: [fromURL])
                 } catch {
                     NSSound.beep()
                 }
+            } else {
+                NSSound.beep()
+            }
+
+        case .move(let pairs):
+            let fm = FileManager.default
+            var restored: [URL] = []
+            var redoPairs: [(from: URL, to: URL)] = []
+            for (originalFrom, movedTo) in pairs.reversed() {
+                guard fm.fileExists(atPath: movedTo.path) else { continue }
+                let parent = originalFrom.deletingLastPathComponent()
+                guard fm.fileExists(atPath: parent.path) else { continue }
+                let dest = fm.fileExists(atPath: originalFrom.path)
+                    ? uniqueDestination(for: originalFrom.lastPathComponent, in: parent)
+                    : originalFrom
+                do {
+                    try fm.moveItem(at: movedTo, to: dest)
+                    restored.append(dest)
+                    redoPairs.append((from: dest, to: movedTo))
+                } catch { }
+            }
+            if !restored.isEmpty {
+                FileOperations.playFileAddedSound()
+                redoStack.append(FileActionRecord(type: .move(pairs: redoPairs.reversed())))
+                finishFileUndoRedo(select: restored)
+            } else {
+                NSSound.beep()
+            }
+
+        case .copy(let pairs):
+            let fm = FileManager.default
+            var trashedPairs: [(source: URL, created: URL)] = []
+            for pair in pairs.reversed() {
+                guard fm.fileExists(atPath: pair.created.path) else { continue }
+                do {
+                    try fm.trashItem(at: pair.created, resultingItemURL: nil)
+                    trashedPairs.append(pair)
+                } catch { }
+            }
+            if !trashedPairs.isEmpty {
+                FileOperations.playTrashSound()
+                redoStack.append(FileActionRecord(type: .copy(pairs: trashedPairs.reversed())))
+                finishFileUndoRedo()
+            } else {
+                NSSound.beep()
+            }
+
+        case .createFolder(let url):
+            let fm = FileManager.default
+            guard fm.fileExists(atPath: url.path) else { NSSound.beep(); return }
+            do {
+                try fm.trashItem(at: url, resultingItemURL: nil)
+                FileOperations.playTrashSound()
+                redoStack.append(FileActionRecord(type: .createFolder(url: url)))
+                finishFileUndoRedo()
+            } catch {
+                NSSound.beep()
+            }
+
+        case .createFile(let url):
+            let fm = FileManager.default
+            guard fm.fileExists(atPath: url.path) else { NSSound.beep(); return }
+            do {
+                try fm.trashItem(at: url, resultingItemURL: nil)
+                FileOperations.playTrashSound()
+                redoStack.append(FileActionRecord(type: .createFile(url: url)))
+                finishFileUndoRedo()
+            } catch {
+                NSSound.beep()
             }
         }
     }
@@ -2006,11 +2164,7 @@ final class PaneView: NSView, NSMenuDelegate {
                     if !trashedMapping.isEmpty {
                         FileOperations.playTrashSound()
                         self.undoStack.append(FileActionRecord(type: .moveToTrash(mapping: trashedMapping)))
-                        self.clearSelection()
-                        self.reload()
-                        self.refreshPathBar()
-                        self.selectionChanged()
-                        NotificationCenter.default.post(name: .filesDidChangeOnDisk, object: nil)
+                        self.finishFileUndoRedo()
                     }
                 }
             }
@@ -2020,14 +2174,94 @@ final class PaneView: NSView, NSMenuDelegate {
                 do {
                     try FileManager.default.moveItem(at: fromURL, to: toURL)
                     undoStack.append(FileActionRecord(type: .rename(from: fromURL, to: toURL)))
-                    reload()
-                    select(urls: Set([toURL]))
-                    refreshPathBar()
-                    selectionChanged()
-                    NotificationCenter.default.post(name: .filesDidChangeOnDisk, object: nil)
+                    finishFileUndoRedo(select: [toURL])
                 } catch {
                     NSSound.beep()
                 }
+            } else {
+                NSSound.beep()
+            }
+
+        case .move(let pairs):
+            let fm = FileManager.default
+            var movedURLs: [URL] = []
+            var undoPairs: [(from: URL, to: URL)] = []
+            for (fromURL, toURL) in pairs {
+                guard fm.fileExists(atPath: fromURL.path) else { continue }
+                let parent = toURL.deletingLastPathComponent()
+                guard fm.fileExists(atPath: parent.path) else { continue }
+                let dest = fm.fileExists(atPath: toURL.path)
+                    ? uniqueDestination(for: toURL.lastPathComponent, in: parent)
+                    : toURL
+                do {
+                    try fm.moveItem(at: fromURL, to: dest)
+                    movedURLs.append(dest)
+                    undoPairs.append((from: fromURL, to: dest))
+                } catch { }
+            }
+            if !movedURLs.isEmpty {
+                FileOperations.playFileAddedSound()
+                undoStack.append(FileActionRecord(type: .move(pairs: undoPairs)))
+                finishFileUndoRedo(select: movedURLs)
+            } else {
+                NSSound.beep()
+            }
+
+        case .copy(let pairs):
+            let fm = FileManager.default
+            var copiedURLs: [URL] = []
+            var undoPairs: [(source: URL, created: URL)] = []
+            for (sourceURL, targetURL) in pairs {
+                guard fm.fileExists(atPath: sourceURL.path) else { continue }
+                let parent = targetURL.deletingLastPathComponent()
+                guard fm.fileExists(atPath: parent.path) else { continue }
+                let dest = fm.fileExists(atPath: targetURL.path)
+                    ? uniqueDestination(for: targetURL.lastPathComponent, in: parent)
+                    : targetURL
+                do {
+                    try fm.copyItem(at: sourceURL, to: dest)
+                    copiedURLs.append(dest)
+                    undoPairs.append((source: sourceURL, created: dest))
+                } catch { }
+            }
+            if !copiedURLs.isEmpty {
+                FileOperations.playFileAddedSound()
+                undoStack.append(FileActionRecord(type: .copy(pairs: undoPairs)))
+                finishFileUndoRedo(select: copiedURLs)
+            } else {
+                NSSound.beep()
+            }
+
+        case .createFolder(let url):
+            let fm = FileManager.default
+            let parent = url.deletingLastPathComponent()
+            guard fm.fileExists(atPath: parent.path) else { NSSound.beep(); return }
+            let dest = fm.fileExists(atPath: url.path)
+                ? uniqueDestination(for: url.lastPathComponent, in: parent)
+                : url
+            do {
+                try fm.createDirectory(at: dest, withIntermediateDirectories: false)
+                FileOperations.playFileAddedSound()
+                undoStack.append(FileActionRecord(type: .createFolder(url: dest)))
+                finishFileUndoRedo(select: [dest])
+            } catch {
+                NSSound.beep()
+            }
+
+        case .createFile(let url):
+            let fm = FileManager.default
+            let parent = url.deletingLastPathComponent()
+            guard fm.fileExists(atPath: parent.path) else { NSSound.beep(); return }
+            let dest = fm.fileExists(atPath: url.path)
+                ? uniqueDestination(for: url.lastPathComponent, in: parent)
+                : url
+            do {
+                try Data().write(to: dest)
+                FileOperations.playFileAddedSound()
+                undoStack.append(FileActionRecord(type: .createFile(url: dest)))
+                finishFileUndoRedo(select: [dest])
+            } catch {
+                NSSound.beep()
             }
         }
     }
@@ -2078,6 +2312,7 @@ final class PaneView: NSView, NSMenuDelegate {
         let isCut = NSPasteboard.general.string(forType: Self.cutPasteboardType) == "cut"
 
         var createdURLs: [URL] = []
+        var transferredPairs: [(source: URL, destination: URL)] = []
         let targetDir = activeDirectoryURL
         for source in urls {
             let destination = uniqueDestination(for: source.lastPathComponent, in: targetDir)
@@ -2088,6 +2323,7 @@ final class PaneView: NSView, NSMenuDelegate {
                     try FileManager.default.copyItem(at: source, to: destination)
                 }
                 createdURLs.append(destination)
+                transferredPairs.append((source: source.standardizedFileURL, destination: destination.standardizedFileURL))
             } catch {
                 presentError(error, title: "粘贴失败".localized)
                 return
@@ -2095,6 +2331,13 @@ final class PaneView: NSView, NSMenuDelegate {
         }
         if isCut {
             NSPasteboard.general.setString("", forType: Self.cutPasteboardType)
+        }
+        if !transferredPairs.isEmpty {
+            if isCut {
+                recordUndoAction(.move(pairs: transferredPairs.map { (from: $0.source, to: $0.destination) }))
+            } else {
+                recordUndoAction(.copy(pairs: transferredPairs.map { (source: $0.source, created: $0.destination) }))
+            }
         }
         NotificationCenter.default.post(name: .filesDidChangeOnDisk, object: nil)
         reload()
