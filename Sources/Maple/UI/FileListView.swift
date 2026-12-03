@@ -154,7 +154,7 @@ final class FileListView: NSView {
     fileprivate var listScrollView: NSScrollView { scroll }
 
     /// 分组标题行
-    fileprivate final class GroupNode: NSObject {
+    final class GroupNode: NSObject {
         let title: String
         let count: Int
 
@@ -218,6 +218,8 @@ final class FileListView: NSView {
     private let outline = KeyOutlineView()
     var outlineView: NSOutlineView { outline }
     private let swipeBadge = SwipeIndicatorBadge()
+    private let dropHighlightView = DropTargetOverlay()
+    private weak var highlightedDropRowView: NSTableRowView?
     private let swipeTriggerThreshold: CGFloat = 128
     private var badgeLeadingConstraint: NSLayoutConstraint!
     private var badgeCenterYConstraint: NSLayoutConstraint!
@@ -322,7 +324,31 @@ final class FileListView: NSView {
         }
         outline.onTriggerRename = { [weak self] row in self?.startRename(at: row) }
         outline.setAccessibilityLabel("文件列表")
-        outline.registerForDraggedTypes([.fileURL])
+        outline.draggingDestinationFeedbackStyle = .none
+        outline.registerForDraggedTypes(FileOperations.supportedDragTypes)
+        outline.setDraggingSourceOperationMask(.every, forLocal: true)
+        outline.setDraggingSourceOperationMask(.every, forLocal: false)
+        registerForDraggedTypes(FileOperations.supportedDragTypes)
+        outline.onDropHighlightClear = { [weak self] in
+            self?.clearDropHighlight()
+        }
+        outline.onFallbackValidateDrop = { [weak self] sender in
+            guard let self, let destURL = self.currentFolderURL else { return [] }
+            let urls = FileOperations.readURLs(from: sender)
+            guard !urls.isEmpty else { return [] }
+            let op = FileOperations.dragOperation(for: sender, destination: destURL)
+            self.updateDropHighlight(targetRow: nil, active: !op.isEmpty)
+            return op
+        }
+        outline.onFallbackPerformDrop = { [weak self] sender in
+            self?.clearDropHighlight()
+            guard let self, let destURL = self.currentFolderURL else { return false }
+            let urls = FileOperations.readURLs(from: sender)
+            guard !urls.isEmpty else { return false }
+            let isCopy = FileOperations.shouldCopy(for: sender, destination: destURL)
+            self.onDropFiles?(urls, destURL, isCopy)
+            return true
+        }
         outline.urlsForRows = { [weak self] rows in
             guard let self else { return [] }
             return rows.compactMap { r in
@@ -401,6 +427,10 @@ final class FileListView: NSView {
         swipeBadge.isHidden = true
         addSubview(swipeBadge)
 
+        dropHighlightView.translatesAutoresizingMaskIntoConstraints = false
+        dropHighlightView.isHidden = true
+        addSubview(dropHighlightView)
+
         badgeLeadingConstraint = swipeBadge.leadingAnchor.constraint(equalTo: leadingAnchor, constant: -44)
         badgeCenterYConstraint = swipeBadge.centerYAnchor.constraint(equalTo: scroll.centerYAnchor)
 
@@ -412,6 +442,11 @@ final class FileListView: NSView {
 
             scroll.topAnchor.constraint(equalTo: header.bottomAnchor),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            dropHighlightView.topAnchor.constraint(equalTo: scroll.topAnchor),
+            dropHighlightView.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
+            dropHighlightView.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
+            dropHighlightView.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
 
@@ -1057,7 +1092,7 @@ final class FileListView: NSView {
     }
 
     /// 当前是否包含分组标题行（无分组时斑马线与分隔线裁剪可跳过逐行探测，达到 O(1) 性能）。
-    fileprivate var hasGroupHeaders: Bool {
+    var hasGroupHeaders: Bool {
         sections.contains { !$0.title.isEmpty }
     }
 
@@ -1215,20 +1250,73 @@ extension FileListView: NSOutlineViewDataSource, NSOutlineViewDelegate {
         return node.item.url as NSURL
     }
 
+    func outlineView(_ outlineView: NSOutlineView, draggingSession session: NSDraggingSession, willBeginAt screenPoint: NSPoint, forItems draggedItems: [Any]) {
+        outline.didStartNativeDrag = true
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, draggingSession session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+    }
+
+    private func clearDropHighlight() {
+        dropHighlightView.isHidden = true
+        if let prev = highlightedDropRowView {
+            DropHighlightStyle.clearItemHighlight(from: prev)
+            highlightedDropRowView = nil
+        }
+    }
+
+    private func updateDropHighlight(targetRow: Int?, active: Bool) {
+        guard active else {
+            clearDropHighlight()
+            return
+        }
+        if let r = targetRow, r >= 0, let rowView = outline.rowView(atRow: r, makeIfNecessary: false) {
+            dropHighlightView.isHidden = true
+            if highlightedDropRowView !== rowView {
+                if let prev = highlightedDropRowView {
+                    DropHighlightStyle.clearItemHighlight(from: prev)
+                }
+                DropHighlightStyle.applyItemHighlight(to: rowView)
+                highlightedDropRowView = rowView
+            }
+        } else {
+            if let prev = highlightedDropRowView {
+                DropHighlightStyle.clearItemHighlight(from: prev)
+                highlightedDropRowView = nil
+            }
+            dropHighlightView.isHidden = false
+        }
+    }
+
     func outlineView(_ outlineView: NSOutlineView, validateDrop info: any NSDraggingInfo, proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation {
         let urls = FileOperations.readURLs(from: info)
-        guard !urls.isEmpty else { return [] }
+        guard !urls.isEmpty else {
+            clearDropHighlight()
+            return []
+        }
         let destURL: URL
+        let highlightRow: Int?
         if let fileNode = item as? FileNode, fileNode.item.isDirectory {
             destURL = fileNode.item.url
+            outlineView.setDropItem(fileNode, dropChildIndex: NSOutlineViewDropOnItemIndex)
+            let r = outlineView.row(forItem: fileNode)
+            highlightRow = r >= 0 ? r : nil
         } else {
-            guard let current = currentFolderURL else { return [] }
+            guard let current = currentFolderURL else {
+                clearDropHighlight()
+                return []
+            }
             destURL = current
+            outlineView.setDropItem(nil, dropChildIndex: NSOutlineViewDropOnItemIndex)
+            highlightRow = nil
         }
-        return FileOperations.shouldCopy(for: info, destination: destURL) ? .copy : .move
+        let op = FileOperations.dragOperation(for: info, destination: destURL)
+        updateDropHighlight(targetRow: highlightRow, active: !op.isEmpty)
+        return op
     }
 
     func outlineView(_ outlineView: NSOutlineView, acceptDrop info: any NSDraggingInfo, item: Any?, childIndex index: Int) -> Bool {
+        clearDropHighlight()
         let urls = FileOperations.readURLs(from: info)
         guard !urls.isEmpty else { return false }
         let destURL: URL
@@ -1242,353 +1330,43 @@ extension FileListView: NSOutlineViewDataSource, NSOutlineViewDelegate {
         onDropFiles?(urls, destURL, isCopy)
         return true
     }
-}
 
-// MARK: - 表格子类
+    // MARK: 容器兜底接收拖拽（空文件夹或列表下方空白区域）
 
-/// 分栏视图与本列表共用的按键/右键菜单转发版本，支持原生文件拖拽、划选多选以及「点击选中后再次点击就地重命名」。
-enum InlineRenameTracker {
-    private static var lastEndUptime: TimeInterval = 0
-
-    static func markEditingEnded() {
-        lastEndUptime = ProcessInfo.processInfo.systemUptime
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        let urls = FileOperations.readURLs(from: sender)
+        guard !urls.isEmpty, let destURL = currentFolderURL else {
+            clearDropHighlight()
+            return []
+        }
+        let op = FileOperations.dragOperation(for: sender, destination: destURL)
+        updateDropHighlight(targetRow: nil, active: !op.isEmpty)
+        return op
     }
 
-    static func didEndDuring(event: NSEvent) -> Bool {
-        return (ProcessInfo.processInfo.systemUptime - lastEndUptime) < 0.15
-    }
-}
-
-/// 专用就地重命名输入框单元格：保持与原展示标签完全一致的文字内边距与垂直居中位置。
-final class InlineRenameFieldCell: NSTextFieldCell {
-    override func drawingRect(forBounds rect: NSRect) -> NSRect {
-        let inset = NSRect(x: rect.origin.x + 2,
-                           y: rect.origin.y + 1,
-                           width: max(0, rect.width - 4),
-                           height: max(0, rect.height - 2))
-        return super.drawingRect(forBounds: inset)
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        draggingEntered(sender)
     }
 
-    override func titleRect(forBounds rect: NSRect) -> NSRect {
-        return drawingRect(forBounds: rect)
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        clearDropHighlight()
     }
 
-    override func edit(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText, delegate: Any?, event: NSEvent?) {
-        super.edit(withFrame: drawingRect(forBounds: rect), in: controlView, editor: textObj, delegate: delegate, event: event)
+    override func draggingEnded(_ sender: any NSDraggingInfo) {
+        clearDropHighlight()
     }
 
-    override func select(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText, delegate: Any?, start selStart: Int, length selLength: Int) {
-        super.select(withFrame: drawingRect(forBounds: rect), in: controlView, editor: textObj, delegate: delegate, start: selStart, length: selLength)
-    }
-}
-
-/// 统一、独立的就地重命名输入框（对齐 macOS 访达交互）：
-/// - 仅在进入重命名时挂载到行/图标中，退出时立即从父视图移除（彻底杜绝 I-beam 竖线光标残留）；
-/// - 优先绑定 delegate，支持回车/小键盘 Enter/Tab 确认、Esc 取消、点击外部自动确认保存；
-/// - 正确处理 UTF-16 文件主名选中范围（排除扩展名，文件夹或点文件全选）。
-final class InlineRenameField: NSTextField, NSTextFieldDelegate, NSTextViewDelegate {
-    static weak var activeField: InlineRenameField?
-
-    let originalText: String
-    let isDirectory: Bool
-    var onTextChange: ((String) -> Void)?
-    var onEndEditing: ((String, Bool) -> Void)?
-
-    private var didFinish = false
-    private var isStarting = false
-
-    init(text: String, isDirectory: Bool, font: NSFont, alignment: NSTextAlignment = .left) {
-        self.originalText = text
-        self.isDirectory = isDirectory
-        super.init(frame: .zero)
-
-        let customCell = InlineRenameFieldCell(textCell: text)
-        customCell.isEditable = true
-        customCell.isSelectable = true
-        customCell.isBezeled = false
-        customCell.isBordered = false
-        customCell.drawsBackground = true
-        customCell.backgroundColor = .textBackgroundColor
-        customCell.textColor = .labelColor
-        customCell.font = font
-        customCell.alignment = alignment
-        customCell.lineBreakMode = .byClipping
-        customCell.isScrollable = true
-        customCell.wraps = false
-        customCell.usesSingleLineMode = true
-        customCell.focusRingType = .none
-        self.cell = customCell
-
-        self.stringValue = text
-        self.font = font
-        self.alignment = alignment
-        self.isEditable = true
-        self.isSelectable = true
-        self.isBezeled = false
-        self.isBordered = false
-        self.drawsBackground = true
-        self.backgroundColor = .textBackgroundColor
-        self.textColor = .labelColor
-        self.focusRingType = .none
-
-        self.wantsLayer = true
-        self.layer?.cornerRadius = 3.5
-        self.layer?.masksToBounds = true
-        self.layer?.borderWidth = 1.2
-        self.layer?.borderColor = NSColor.controlAccentColor.cgColor
-        self.delegate = self
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    override func resetCursorRects() {
-        super.resetCursorRects()
-        addCursorRect(bounds, cursor: .iBeam)
-    }
-
-    override func setFrameSize(_ newSize: NSSize) {
-        guard abs(frame.width - newSize.width) > 0.5 || abs(frame.height - newSize.height) > 0.5 else { return }
-        super.setFrameSize(newSize)
-        let inner = cell?.drawingRect(forBounds: bounds) ?? bounds.insetBy(dx: 2, dy: 1)
-        for sub in subviews {
-            if sub.frame != inner {
-                sub.frame = inner
-            }
-        }
-        if let editor = currentEditor() as? NSTextView {
-            if editor.frame.width < inner.width {
-                editor.frame.size.width = inner.width
-            }
-        }
-    }
-
-    func containsWindowPoint(_ windowPoint: NSPoint) -> Bool {
-        guard window != nil, superview != nil else { return false }
-        let local = convert(windowPoint, from: nil)
-        return bounds.insetBy(dx: -3, dy: -2).contains(local)
-    }
-
-    static func initialSelectionRange(for text: String, isDirectory: Bool) -> NSRange {
-        let nsText = text as NSString
-        let fullLen = nsText.length
-        guard fullLen > 0 else { return NSRange(location: 0, length: 0) }
-        let ext = nsText.pathExtension
-        if isDirectory || ext.isEmpty || text.hasPrefix(".") {
-            return NSRange(location: 0, length: fullLen)
-        }
-        let stem = nsText.deletingPathExtension as NSString
-        return NSRange(location: 0, length: min(fullLen, max(0, stem.length)))
-    }
-
-    func beginEditing(in window: NSWindow) {
-        if let existing = Self.activeField, existing !== self {
-            existing.commitAndClose()
-        }
-        Self.activeField = self
-        isStarting = true
-        self.delegate = self
-
-        let selRange = Self.initialSelectionRange(for: originalText, isDirectory: isDirectory)
-        window.makeFirstResponder(self)
-
-        if let editor = currentEditor() as? NSTextView {
-            configureEditor(editor, selectionRange: selRange)
-        }
-
-        isStarting = false
-        window.invalidateCursorRects(for: self)
-
-        DispatchQueue.main.async { [weak self] in
-            guard let self, !self.didFinish, Self.activeField === self else { return }
-            if let editor = self.currentEditor() as? NSTextView {
-                self.configureEditor(editor, selectionRange: nil)
-            }
-        }
-    }
-
-    private func configureEditor(_ editor: NSTextView, selectionRange: NSRange?) {
-        editor.allowsUndo = true
-        editor.isFieldEditor = true
-        editor.delegate = self
-        editor.isHorizontallyResizable = true
-        editor.isVerticallyResizable = false
-        editor.maxSize = NSSize(width: 10000, height: 1000)
-        editor.textContainer?.containerSize = NSSize(width: 10000, height: 1000)
-        editor.textContainer?.widthTracksTextView = false
-        editor.textColor = .labelColor
-        editor.insertionPointColor = .labelColor
-        editor.drawsBackground = true
-        editor.backgroundColor = .textBackgroundColor
-        var attrs = editor.typingAttributes
-        attrs[.foregroundColor] = NSColor.labelColor
-        if let font = self.font {
-            attrs[.font] = font
-        }
-        editor.typingAttributes = attrs
-        if let selectionRange {
-            editor.selectedRange = selectionRange
-        }
-    }
-
-    func commitAndClose() {
-        let latest = (currentEditor() as? NSTextView)?.string ?? stringValue
-        finishEditing(text: latest, commit: true)
-    }
-
-    func cancelAndClose() {
-        finishEditing(text: originalText, commit: false)
-    }
-
-    func cancelSilently() {
-        guard !didFinish else { return }
-        didFinish = true
-        if Self.activeField === self {
-            Self.activeField = nil
-        }
-        InlineRenameTracker.markEditingEnded()
-        let savedWindow = self.window
-        self.onEndEditing = nil
-        self.onTextChange = nil
-        self.delegate = nil
-        if let w = savedWindow, let editor = self.currentEditor(), (w.firstResponder === editor || w.firstResponder === self) {
-            w.makeFirstResponder(nil)
-        }
-        self.removeFromSuperview()
-        if let w = savedWindow, let contentView = w.contentView {
-            w.invalidateCursorRects(for: contentView)
-        }
-        NSCursor.arrow.set()
-    }
-
-    func finishEditing(text: String, commit: Bool) {
-        guard !didFinish else { return }
-        didFinish = true
-        if Self.activeField === self {
-            Self.activeField = nil
-        }
-        InlineRenameTracker.markEditingEnded()
-
-        let savedWindow = self.window
-        let callback = self.onEndEditing
-        self.onEndEditing = nil
-        self.onTextChange = nil
-        self.delegate = nil
-
-        if let w = savedWindow, let editor = self.currentEditor(), (w.firstResponder === editor || w.firstResponder === self) {
-            w.makeFirstResponder(nil)
-        }
-
-        self.removeFromSuperview()
-
-        if let w = savedWindow, let contentView = w.contentView {
-            w.invalidateCursorRects(for: contentView)
-        }
-        NSCursor.arrow.set()
-        DispatchQueue.main.async {
-            if InlineRenameField.activeField == nil {
-                NSCursor.arrow.set()
-            }
-        }
-
-        callback?(text, commit)
-    }
-
-    // MARK: - NSTextViewDelegate（对齐访达：文件名最大 255 字节）
-
-    func textView(_ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange, replacementString: String?) -> Bool {
-        guard let replacement = replacementString else { return true }
-
-        // 访达同款：禁止键入冒号“:”与斜杠“/”，蜂鸣拒绝
-        if replacement.contains(":") || replacement.contains("/") {
-            NSSound.beep()
-            return false
-        }
-
-        let current = (textView.string as NSString)
-        let proposed = current.replacingCharacters(in: affectedCharRange, with: replacement)
-
-        let maxBytes = 255
-        if proposed.utf8.count > maxBytes {
-            NSSound.beep()
-
-            let currentBytesExcludingRange = current.replacingCharacters(in: affectedCharRange, with: "").utf8.count
-            let remainingBytes = max(0, maxBytes - currentBytesExcludingRange)
-
-            if remainingBytes > 0 && !replacement.isEmpty {
-                var safeReplacement = ""
-                var acc = 0
-                for ch in replacement {
-                    let chBytes = String(ch).utf8.count
-                    if acc + chBytes <= remainingBytes {
-                        safeReplacement.append(ch)
-                        acc += chBytes
-                    } else {
-                        break
-                    }
-                }
-                if !safeReplacement.isEmpty {
-                    textView.replaceCharacters(in: affectedCharRange, with: safeReplacement)
-                    controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: self))
-                }
-            }
-            return false
-        }
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        clearDropHighlight()
+        let urls = FileOperations.readURLs(from: sender)
+        guard !urls.isEmpty, let destURL = currentFolderURL else { return false }
+        let isCopy = FileOperations.shouldCopy(for: sender, destination: destURL)
+        onDropFiles?(urls, destURL, isCopy)
         return true
     }
-
-    // MARK: - NSTextFieldDelegate
-
-    func controlTextDidChange(_ obj: Notification) {
-        guard !didFinish else { return }
-        var current = (currentEditor() as? NSTextView)?.string ?? stringValue
-        if current.utf8.count > 255 {
-            var safe = ""
-            var acc = 0
-            for ch in current {
-                let chBytes = String(ch).utf8.count
-                if acc + chBytes <= 255 {
-                    safe.append(ch)
-                    acc += chBytes
-                } else {
-                    break
-                }
-            }
-            current = safe
-            if let editor = currentEditor() as? NSTextView {
-                editor.string = safe
-            } else {
-                stringValue = safe
-            }
-            NSSound.beep()
-        }
-        onTextChange?(current)
-    }
-
-    func controlTextDidEndEditing(_ obj: Notification) {
-        guard !isStarting, !didFinish else { return }
-        let latest = (obj.object as? NSTextView)?.string ?? (currentEditor() as? NSTextView)?.string ?? stringValue
-        finishEditing(text: latest, commit: true)
-    }
-
-    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        if commandSelector == #selector(NSResponder.insertNewline(_:)) ||
-           commandSelector == #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)) ||
-           commandSelector == #selector(NSResponder.insertTab(_:)) {
-            finishEditing(text: textView.string, commit: true)
-            return true
-        } else if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
-            finishEditing(text: originalText, commit: false)
-            return true
-        } else if commandSelector == Selector(("undo:")) {
-            textView.undoManager?.undo()
-            return true
-        } else if commandSelector == Selector(("redo:")) {
-            textView.undoManager?.redo()
-            return true
-        }
-        return false
-    }
 }
+
+// MARK: - 表格子类（InlineRenameField 已抽至 UI/Components/InlineRenameField.swift）
 
 final class KeyTableView: NSTableView {
     var keyHandler: ((NSEvent) -> Bool)?
@@ -1596,16 +1374,25 @@ final class KeyTableView: NSTableView {
     var onTriggerRename: ((Int) -> Void)?
     var urlsForRows: (([Int]) -> [URL])?
     var isPointInName: ((Int, NSPoint) -> Bool)?
+    var onFallbackValidateDrop: ((any NSDraggingInfo) -> NSDragOperation)? {
+        get { dropFallback.onValidateDrop }
+        set { dropFallback.onValidateDrop = newValue }
+    }
+    var onFallbackPerformDrop: ((any NSDraggingInfo) -> Bool)? {
+        get { dropFallback.onPerformDrop }
+        set { dropFallback.onPerformDrop = newValue }
+    }
+    var onDropHighlightClear: (() -> Void)?
+    var didStartNativeDrag = false
 
-    private var dragStartRow: Int?
-    private var dragInitialSelection = IndexSet()
-    private var potentialRenameRow: Int?
+    private let dropFallback = TableDropFallbackHelper()
+
     private var pendingRenameWorkItem: DispatchWorkItem?
     private var mouseDidDrag = false
-    private var mouseDownPoint: NSPoint?
-    private var didClickOnMultiSelection = false
     /// 列布局要求的最少文档宽度（超出可视区域宽度时激活水平滚动）。
     var minimumDocumentWidth: CGFloat = 0
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func setFrameSize(_ newSize: NSSize) {
         var size = newSize
@@ -1669,7 +1456,6 @@ final class KeyTableView: NSTableView {
     override func menu(for event: NSEvent) -> NSMenu? {
         pendingRenameWorkItem?.cancel()
         pendingRenameWorkItem = nil
-        potentialRenameRow = nil
 
         let point = convert(event.locationInWindow, from: nil)
         let row = self.row(at: point)
@@ -1686,26 +1472,14 @@ final class KeyTableView: NSTableView {
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        if let field = InlineRenameField.activeField, field.isDescendant(of: self),
-           let superview = self.superview {
-            let winPoint = superview.convert(point, to: nil)
-            if field.containsWindowPoint(winPoint) {
-                if let editor = field.currentEditor() {
-                    return editor
-                }
-                return field
-            }
+        if let active = TableInlineRenameHelper.hitTestActiveField(in: self, point: point) {
+            return active
         }
         return super.hitTest(point)
     }
 
     override func validateProposedFirstResponder(_ responder: NSResponder, for event: NSEvent?) -> Bool {
-        if responder is NSTextView || responder is InlineRenameField {
-            return true
-        }
-        if let tf = responder as? NSTextField, tf.isEditable {
-            return true
-        }
+        if TableInlineRenameHelper.shouldAllowFirstResponder(responder) { return true }
         return super.validateProposedFirstResponder(responder, for: event)
     }
 
@@ -1713,8 +1487,6 @@ final class KeyTableView: NSTableView {
         pendingRenameWorkItem?.cancel()
         pendingRenameWorkItem = nil
         mouseDidDrag = false
-        potentialRenameRow = nil
-        mouseDownPoint = event.locationInWindow
 
         if let field = InlineRenameField.activeField, field.isDescendant(of: self) {
             if field.containsWindowPoint(event.locationInWindow) {
@@ -1727,12 +1499,9 @@ final class KeyTableView: NSTableView {
 
         let point = convert(event.locationInWindow, from: nil)
         let row = self.row(at: point)
-        dragStartRow = row
-        dragInitialSelection = selectedRowIndexes
 
         // 双击或多击：交由 doubleAction 打开文件
         if event.clickCount >= 2 {
-            didClickOnMultiSelection = false
             super.mouseDown(with: event)
             return
         }
@@ -1740,110 +1509,27 @@ final class KeyTableView: NSTableView {
         window?.makeFirstResponder(self)
         NSCursor.arrow.set()
 
-        // 点击空白处：与访达一致清空选中并直接返回，防止触发系统内置划选导致多行意外变灰选中
+        // 点击空白处：清空选中并支持按住上拉/下拉无框多选
         guard row >= 0 else {
-            if !event.modifierFlags.contains(.command) && !event.modifierFlags.contains(.shift) {
-                if !selectedRowIndexes.isEmpty {
-                    deselectAll(nil)
-                }
-            }
-            didClickOnMultiSelection = false
+            BlankAreaMarqueeSelector.track(in: self, startEvent: event)
             return
         }
 
         // 判断该项在点击前是否已被单独选中，并且点击在文件名文本区域（若本次点击刚退出了重命名，则不重新触发重命名）
         let wasAlreadySingleSelected = (selectedRowIndexes.count == 1 && selectedRowIndexes.contains(row))
         let hitName = isPointInName?(row, point) ?? false
+        let renameCandidate: Int? = (!didEndEditingOnThisClick && wasAlreadySingleSelected && hitName && !event.modifierFlags.contains(.command) && !event.modifierFlags.contains(.shift)) ? row : nil
 
-        if !didEndEditingOnThisClick && wasAlreadySingleSelected && hitName && !event.modifierFlags.contains(.command) && !event.modifierFlags.contains(.shift) {
-            potentialRenameRow = row
-        }
+        didStartNativeDrag = false
+        super.mouseDown(with: event)
 
-        if event.modifierFlags.contains(.command) {
-            didClickOnMultiSelection = false
-            if selectedRowIndexes.contains(row) {
-                deselectRow(row)
-            } else {
-                selectRowIndexes(IndexSet(integer: row), byExtendingSelection: true)
-            }
-        } else if event.modifierFlags.contains(.shift) && allowsMultipleSelection {
-            didClickOnMultiSelection = false
-            let anchor = selectedRow >= 0 ? selectedRow : row
-            let range = IndexSet(integersIn: min(anchor, row)...max(anchor, row))
-            selectRowIndexes(range, byExtendingSelection: false)
-        } else if selectedRowIndexes.contains(row) && selectedRowIndexes.count > 1 {
-            // 在已多选的多个项目中点击了其中某一项：延迟至鼠标抬起时再单选它，以便拖拽时完整带出所有选中文件
-            didClickOnMultiSelection = true
-        } else if wasAlreadySingleSelected {
-            // 已被单独选中的项再次单击：保留选中，使后续 mouseUp 能准确收到事件并触发重命名
-            didClickOnMultiSelection = false
-        } else {
-            didClickOnMultiSelection = false
-            selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-        }
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        let curWindowPoint = event.locationInWindow
-        let startWindowPoint = mouseDownPoint ?? curWindowPoint
-        let dist = hypot(curWindowPoint.x - startWindowPoint.x, curWindowPoint.y - startWindowPoint.y)
-
-        // 仅当位移达到系统拖拽阈值（>= 3pt）时才视为拖拽
-        // 触摸板微小晃动（< 3pt）保留重命名状态，不触发拖动
-        if dist >= 3.0 {
-            mouseDidDrag = true
-            potentialRenameRow = nil
-            pendingRenameWorkItem?.cancel()
-            pendingRenameWorkItem = nil
-        }
-
-        guard mouseDidDrag else { return }
-
-        // 若拖拽起始于某一行且鼠标位移超过 3pt：启动文件拖拽（不触发多行划选，避免鼠标移动导致多行意外选中）
-        if let start = dragStartRow, start >= 0 {
-            let targetRows: IndexSet
-            if selectedRowIndexes.contains(start) {
-                targetRows = selectedRowIndexes
-            } else {
-                selectRowIndexes(IndexSet(integer: start), byExtendingSelection: false)
-                targetRows = IndexSet(integer: start)
-            }
-            let rowsArray = Array(targetRows)
-            let urls = urlsForRows?(rowsArray) ?? []
-            if !urls.isEmpty {
-                let localPoint = convert(curWindowPoint, from: nil)
-                let items = FileDragHelper.createDraggingItems(for: urls, at: localPoint)
-                let session = beginDraggingSession(with: items, event: event, source: self)
-                session.animatesToStartingPositionsOnCancelOrFail = true
-                dragStartRow = nil
-                didClickOnMultiSelection = false
-                mouseDownPoint = nil
-                return
-            }
-        }
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        let didDrag = mouseDidDrag
-        let targetRow = potentialRenameRow
-        potentialRenameRow = nil
-
-        if didClickOnMultiSelection && !didDrag {
-            if let r = dragStartRow, r >= 0 {
-                selectRowIndexes(IndexSet(integer: r), byExtendingSelection: false)
-            }
-        }
-        dragStartRow = nil
-        didClickOnMultiSelection = false
-        mouseDidDrag = false
-        mouseDownPoint = nil
-        super.mouseUp(with: event)
-
-        // 访达同款：未拖拽、单选状态、单次单击且在同一个有效项上抬起时，延迟双击间隔触发就地重命名
-        if !didDrag, let r = targetRow, r >= 0, selectedRow == r, selectedRowIndexes.count == 1, event.clickCount == 1 {
+        // 若未发生拖拽，且是对已单选项文件名的单次单击：延迟双击间隔触发就地重命名
+        if !didStartNativeDrag, !mouseDidDrag, let r = renameCandidate,
+           selectedRow == r, selectedRowIndexes.count == 1, event.clickCount == 1 {
             let delay = NSEvent.doubleClickInterval
             let work = DispatchWorkItem { [weak self] in
-                guard let self, !self.mouseDidDrag, self.selectedRow == r, self.selectedRowIndexes.count == 1 else { return }
+                guard let self, !self.mouseDidDrag, !self.didStartNativeDrag,
+                      self.selectedRow == r, self.selectedRowIndexes.count == 1 else { return }
                 self.onTriggerRename?(r)
             }
             pendingRenameWorkItem = work
@@ -1851,110 +1537,48 @@ final class KeyTableView: NSTableView {
         }
     }
 
-    override func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        return [.copy, .move, .generic]
-    }
-
-    override func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+    override func mouseDragged(with event: NSEvent) {
         mouseDidDrag = true
-        potentialRenameRow = nil
         pendingRenameWorkItem?.cancel()
         pendingRenameWorkItem = nil
-        dragStartRow = nil
-        mouseDownPoint = nil
+        super.mouseDragged(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        mouseDidDrag = false
+        super.mouseUp(with: event)
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        dropFallback.draggingEntered(sender, superOp: super.draggingEntered(sender))
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        dropFallback.draggingUpdated(sender, superOp: super.draggingUpdated(sender))
+    }
+
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        dropFallback.draggingExited()
+        onDropHighlightClear?()
+        super.draggingExited(sender)
+    }
+
+    override func draggingEnded(_ sender: any NSDraggingInfo) {
+        dropFallback.draggingExited()
+        onDropHighlightClear?()
+        super.draggingEnded(sender)
+    }
+
+    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        dropFallback.prepareForDragOperation(sender) { super.prepareForDragOperation(sender) }
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        dropFallback.performDragOperation(sender) { super.performDragOperation(sender) }
     }
 }
 
-// MARK: - 分组与列表行视图
-
-/// 分组标题行视图：完全独立于斑马线，始终使用统一纯色底色与顶部细腻分隔线
-final class GroupTableRowView: NSTableRowView {
-    var isFirstGroup: Bool = false
-    override var isFlipped: Bool { true }
-
-    override func drawBackground(in dirtyRect: NSRect) {
-        Theme.paneBackground.setFill()
-        bounds.fill()
-
-        if !isFirstGroup {
-            Theme.hairline.setFill()
-            NSRect(x: 10, y: 0, width: bounds.width - 20, height: 1).fill()
-        }
-    }
-
-    override func drawSelection(in dirtyRect: NSRect) {
-        // 分组标题行不可选中
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        needsDisplay = true
-    }
-}
-
-/// 列表文件行视图：支持组内独立斑马线交替底色与四边拉满高亮（树形/列表视图四边拉满无圆角，圆角仅保留给分栏视图）
-final class FileListRowView: ColumnTableRowView {
-
-    override func drawSelection(in dirtyRect: NSRect) {
-        guard isSelected else { return }
-        let color = isEmphasized ? NSColor.selectedContentBackgroundColor : NSColor.unemphasizedSelectedContentBackgroundColor
-        color.setFill()
-        bounds.fill()
-    }
-
-    override func drawBackground(in dirtyRect: NSRect) {
-        let baseColor = NSColor.controlBackgroundColor
-        guard AppSettings.showZebraStripes else {
-            // 没有斑马线设置时，行背景统一显示纯白（暗黑模式下为系统底色）
-            baseColor.setFill()
-            bounds.fill()
-            return
-        }
-
-        var candidateView: NSView? = superview
-        var table: NSOutlineView?
-        while let v = candidateView {
-            if let t = v as? NSOutlineView {
-                table = t
-                break
-            }
-            candidateView = v.superview
-        }
-        guard let table else {
-            baseColor.setFill()
-            bounds.fill()
-            return
-        }
-        let row = table.row(for: self)
-        guard row >= 0 else {
-            baseColor.setFill()
-            bounds.fill()
-            return
-        }
-
-        // 计算当前文件行在所属分组内的相对序号（从 0 开始），确保每个分组下的文件从第一行纯白开始交替
-        let fileIndexWithinGroup: Int
-        if let listOwner = table.dataSource as? FileListView, !listOwner.hasGroupHeaders {
-            fileIndexWithinGroup = row
-        } else {
-            var idx = 0
-            for r in (0..<row).reversed() {
-                if let item = table.item(atRow: r), item is FileListView.GroupNode {
-                    break
-                }
-                idx += 1
-            }
-            fileIndexWithinGroup = idx
-        }
-
-        let stripeColor = NSColor.alternatingContentBackgroundColors.count > 1
-            ? NSColor.alternatingContentBackgroundColors[1]
-            : (baseColor.blended(withFraction: 0.04, of: .labelColor) ?? baseColor)
-        let color = (fileIndexWithinGroup % 2 == 1) ? stripeColor : baseColor
-        color.setFill()
-        bounds.fill()
-    }
-}
+// MARK: - 分组与列表行视图（已抽至 UI/Components/RoundedSelectionRowView.swift）
 
 final class KeyOutlineView: NSOutlineView {
     var keyHandler: ((NSEvent) -> Bool)?
@@ -1962,6 +1586,18 @@ final class KeyOutlineView: NSOutlineView {
     var onTriggerRename: ((Int) -> Void)?
     var urlsForRows: (([Int]) -> [URL])?
     var isPointInName: ((Int, NSPoint) -> Bool)?
+    var onFallbackValidateDrop: ((any NSDraggingInfo) -> NSDragOperation)? {
+        get { dropFallback.onValidateDrop }
+        set { dropFallback.onValidateDrop = newValue }
+    }
+    var onFallbackPerformDrop: ((any NSDraggingInfo) -> Bool)? {
+        get { dropFallback.onPerformDrop }
+        set { dropFallback.onPerformDrop = newValue }
+    }
+    var onDropHighlightClear: (() -> Void)?
+    var didStartNativeDrag = false
+
+    private let dropFallback = TableDropFallbackHelper()
 
     static let leftIndentOffset: CGFloat = 10.0
 
@@ -1982,15 +1618,12 @@ final class KeyOutlineView: NSOutlineView {
         return rect
     }
 
-    private var dragStartRow: Int?
-    private var dragInitialSelection = IndexSet()
-    private var potentialRenameRow: Int?
     private var pendingRenameWorkItem: DispatchWorkItem?
     private var mouseDidDrag = false
-    private var mouseDownPoint: NSPoint?
-    private var didClickOnMultiSelection = false
     /// 列布局要求的最少文档宽度（超出可视区域宽度时激活水平滚动）。
     var minimumDocumentWidth: CGFloat = 0
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func setFrameSize(_ newSize: NSSize) {
         var size = newSize
@@ -2053,7 +1686,6 @@ final class KeyOutlineView: NSOutlineView {
     override func menu(for event: NSEvent) -> NSMenu? {
         pendingRenameWorkItem?.cancel()
         pendingRenameWorkItem = nil
-        potentialRenameRow = nil
 
         let point = convert(event.locationInWindow, from: nil)
         let row = self.row(at: point)
@@ -2070,26 +1702,14 @@ final class KeyOutlineView: NSOutlineView {
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        if let field = InlineRenameField.activeField, field.isDescendant(of: self),
-           let superview = self.superview {
-            let winPoint = superview.convert(point, to: nil)
-            if field.containsWindowPoint(winPoint) {
-                if let editor = field.currentEditor() {
-                    return editor
-                }
-                return field
-            }
+        if let active = TableInlineRenameHelper.hitTestActiveField(in: self, point: point) {
+            return active
         }
         return super.hitTest(point)
     }
 
     override func validateProposedFirstResponder(_ responder: NSResponder, for event: NSEvent?) -> Bool {
-        if responder is NSTextView || responder is InlineRenameField {
-            return true
-        }
-        if let tf = responder as? NSTextField, tf.isEditable {
-            return true
-        }
+        if TableInlineRenameHelper.shouldAllowFirstResponder(responder) { return true }
         return super.validateProposedFirstResponder(responder, for: event)
     }
 
@@ -2097,8 +1717,6 @@ final class KeyOutlineView: NSOutlineView {
         pendingRenameWorkItem?.cancel()
         pendingRenameWorkItem = nil
         mouseDidDrag = false
-        potentialRenameRow = nil
-        mouseDownPoint = event.locationInWindow
 
         if let field = InlineRenameField.activeField, field.isDescendant(of: self) {
             if field.containsWindowPoint(event.locationInWindow) {
@@ -2111,8 +1729,6 @@ final class KeyOutlineView: NSOutlineView {
 
         let point = convert(event.locationInWindow, from: nil)
         let row = self.row(at: point)
-        dragStartRow = row
-        dragInitialSelection = selectedRowIndexes
 
         // 排除展开三角与分组行
         let arrowFrame = frameOfOutlineCell(atRow: row)
@@ -2120,14 +1736,12 @@ final class KeyOutlineView: NSOutlineView {
         let isGroup = (row >= 0 && item(atRow: row) is FileListView.GroupNode)
 
         if clickedArrow {
-            didClickOnMultiSelection = false
             super.mouseDown(with: event)
             return
         }
 
         // 双击或多击：交由 doubleAction 打开文件
         if event.clickCount >= 2 {
-            didClickOnMultiSelection = false
             super.mouseDown(with: event)
             return
         }
@@ -2135,115 +1749,32 @@ final class KeyOutlineView: NSOutlineView {
         window?.makeFirstResponder(self)
         NSCursor.arrow.set()
 
-        // 点击空白处或分组标题行：不进入系统内置划选循环，防止移动鼠标时多行被意外划选变灰
+        // 点击空白处或分组标题行：空白处支持按住上拉/下拉无框多选（自动跳过分组标题行）
         guard row >= 0, !isGroup else {
-            if row < 0 && !event.modifierFlags.contains(.command) && !event.modifierFlags.contains(.shift) {
-                if !selectedRowIndexes.isEmpty {
-                    deselectAll(nil)
+            if row < 0 {
+                BlankAreaMarqueeSelector.track(in: self, startEvent: event) { [weak self] r in
+                    guard let self else { return false }
+                    return !(self.item(atRow: r) is FileListView.GroupNode)
                 }
             }
-            didClickOnMultiSelection = false
             return
         }
 
         // 判断该项在点击前是否已被单独选中，并且点击在文件名文本区域（若本次点击刚退出了重命名，则不重新触发重命名）
         let wasAlreadySingleSelected = (selectedRowIndexes.count == 1 && selectedRowIndexes.contains(row))
         let hitName = isPointInName?(row, point) ?? false
+        let renameCandidate: Int? = (!didEndEditingOnThisClick && wasAlreadySingleSelected && hitName && !event.modifierFlags.contains(.command) && !event.modifierFlags.contains(.shift)) ? row : nil
 
-        if !didEndEditingOnThisClick && wasAlreadySingleSelected && hitName && !event.modifierFlags.contains(.command) && !event.modifierFlags.contains(.shift) {
-            potentialRenameRow = row
-        }
+        didStartNativeDrag = false
+        super.mouseDown(with: event)
 
-        if event.modifierFlags.contains(.command) {
-            didClickOnMultiSelection = false
-            if selectedRowIndexes.contains(row) {
-                deselectRow(row)
-            } else {
-                selectRowIndexes(IndexSet(integer: row), byExtendingSelection: true)
-            }
-        } else if event.modifierFlags.contains(.shift) && allowsMultipleSelection {
-            didClickOnMultiSelection = false
-            let anchor = selectedRow >= 0 ? selectedRow : row
-            let r1 = min(anchor, row)
-            let r2 = max(anchor, row)
-            let validRows = (r1...r2).filter { !(self.item(atRow: $0) is FileListView.GroupNode) }
-            selectRowIndexes(IndexSet(validRows), byExtendingSelection: false)
-        } else if selectedRowIndexes.contains(row) && selectedRowIndexes.count > 1 {
-            // 如果用户在已多选的多个项目中点击了其中某一项，且未按 ⌘ / ⇧：
-            // 延迟至鼠标抬起时再单选它，以便在拖拽时能完整带出所有选中的文件
-            didClickOnMultiSelection = true
-        } else if wasAlreadySingleSelected {
-            // 已被单独选中的项再次单击：保留选中，使后续 mouseUp 能准确收到事件并触发重命名
-            didClickOnMultiSelection = false
-        } else {
-            didClickOnMultiSelection = false
-            selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-        }
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        let curWindowPoint = event.locationInWindow
-        let startWindowPoint = mouseDownPoint ?? curWindowPoint
-        let dist = hypot(curWindowPoint.x - startWindowPoint.x, curWindowPoint.y - startWindowPoint.y)
-
-        // 仅当位移达到系统拖拽阈值（>= 3pt）时才视为拖拽
-        // 触摸板微小晃动（< 3pt）保留重命名状态，不触发拖动
-        if dist >= 3.0 {
-            mouseDidDrag = true
-            potentialRenameRow = nil
-            pendingRenameWorkItem?.cancel()
-            pendingRenameWorkItem = nil
-        }
-
-        guard mouseDidDrag else { return }
-
-        // 若拖拽起始于某一文件行且鼠标位移超过 3pt：启动文件拖拽（不触发多行划选，避免鼠标移动导致多行意外选中）
-        if let start = dragStartRow, start >= 0 {
-            if !(item(atRow: start) is FileListView.GroupNode) {
-                let targetRows: IndexSet
-                if selectedRowIndexes.contains(start) {
-                    targetRows = selectedRowIndexes
-                } else {
-                    selectRowIndexes(IndexSet(integer: start), byExtendingSelection: false)
-                    targetRows = IndexSet(integer: start)
-                }
-                let rowsArray = Array(targetRows).filter { !(self.item(atRow: $0) is FileListView.GroupNode) }
-                let urls = urlsForRows?(rowsArray) ?? []
-                if !urls.isEmpty {
-                    let localPoint = convert(curWindowPoint, from: nil)
-                    let items = FileDragHelper.createDraggingItems(for: urls, at: localPoint)
-                    let session = beginDraggingSession(with: items, event: event, source: self)
-                    session.animatesToStartingPositionsOnCancelOrFail = true
-                    dragStartRow = nil
-                    didClickOnMultiSelection = false
-                    mouseDownPoint = nil
-                    return
-                }
-            }
-        }
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        let didDrag = mouseDidDrag
-        let targetRow = potentialRenameRow
-        potentialRenameRow = nil
-
-        if didClickOnMultiSelection && !didDrag {
-            if let r = dragStartRow, r >= 0 {
-                selectRowIndexes(IndexSet(integer: r), byExtendingSelection: false)
-            }
-        }
-        dragStartRow = nil
-        didClickOnMultiSelection = false
-        mouseDidDrag = false
-        mouseDownPoint = nil
-        super.mouseUp(with: event)
-
-        // 访达同款：未拖拽、单选状态、单次单击且在同一个有效项上抬起时，延迟双击间隔触发就地重命名
-        if !didDrag, let r = targetRow, r >= 0, selectedRow == r, selectedRowIndexes.count == 1, event.clickCount == 1 {
+        // 若未发生拖拽，且是对已单选项文件名的单次单击：延迟双击间隔触发就地重命名
+        if !didStartNativeDrag, !mouseDidDrag, let r = renameCandidate,
+           selectedRow == r, selectedRowIndexes.count == 1, event.clickCount == 1 {
             let delay = NSEvent.doubleClickInterval
             let work = DispatchWorkItem { [weak self] in
-                guard let self, !self.mouseDidDrag, self.selectedRow == r, self.selectedRowIndexes.count == 1 else { return }
+                guard let self, !self.mouseDidDrag, !self.didStartNativeDrag,
+                      self.selectedRow == r, self.selectedRowIndexes.count == 1 else { return }
                 self.onTriggerRename?(r)
             }
             pendingRenameWorkItem = work
@@ -2251,17 +1782,44 @@ final class KeyOutlineView: NSOutlineView {
         }
     }
 
-    override func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        return [.copy, .move, .generic]
-    }
-
-    override func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+    override func mouseDragged(with event: NSEvent) {
         mouseDidDrag = true
-        potentialRenameRow = nil
         pendingRenameWorkItem?.cancel()
         pendingRenameWorkItem = nil
-        dragStartRow = nil
-        mouseDownPoint = nil
+        super.mouseDragged(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        mouseDidDrag = false
+        super.mouseUp(with: event)
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        dropFallback.draggingEntered(sender, superOp: super.draggingEntered(sender))
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        dropFallback.draggingUpdated(sender, superOp: super.draggingUpdated(sender))
+    }
+
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        dropFallback.draggingExited()
+        onDropHighlightClear?()
+        super.draggingExited(sender)
+    }
+
+    override func draggingEnded(_ sender: any NSDraggingInfo) {
+        dropFallback.draggingExited()
+        onDropHighlightClear?()
+        super.draggingEnded(sender)
+    }
+
+    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        dropFallback.prepareForDragOperation(sender) { super.prepareForDragOperation(sender) }
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        dropFallback.performDragOperation(sender) { super.performDragOperation(sender) }
     }
 }
 
@@ -2695,6 +2253,7 @@ private final class FileRowCell: NSTableCellView {
             field.autoresizingMask = []
         }
         icon.imageScaling = .scaleProportionallyDown
+        icon.unregisterDraggedTypes()
 
         title.font = .systemFont(ofSize: 12.5)
         title.lineBreakMode = .byTruncatingMiddle

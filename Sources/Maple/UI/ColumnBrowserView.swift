@@ -101,6 +101,7 @@ final class ColumnBrowserView: NSView {
         scroll.backgroundColor = .controlBackgroundColor
         scroll.scrollerStyle = .overlay
         board.owner = self
+        board.registerForDraggedTypes(FileOperations.supportedDragTypes)
         scroll.documentView = board
         addSubview(scroll)
 
@@ -783,7 +784,56 @@ final class ColumnBrowserView: NSView {
 /// 承载多列的翻转容器（作为横向滚动视图的 documentView）。
 private final class ColumnBoard: NSView {
     override var isFlipped: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     weak var owner: ColumnBrowserView?
+    private let dropHighlightView = DropTargetOverlay()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        dropHighlightView.isHidden = true
+        addSubview(dropHighlightView)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layout() {
+        super.layout()
+        dropHighlightView.frame = bounds
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        guard let owner else { return [] }
+        let urls = FileOperations.readURLs(from: sender)
+        guard !urls.isEmpty else { return [] }
+        let destURL = owner.columns.last?.url ?? owner.rootURL
+        let op = FileOperations.dragOperation(for: sender, destination: destURL)
+        dropHighlightView.frame = bounds
+        dropHighlightView.isHidden = op.isEmpty
+        return op
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        draggingEntered(sender)
+    }
+
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        dropHighlightView.isHidden = true
+    }
+
+    override func draggingEnded(_ sender: any NSDraggingInfo) {
+        dropHighlightView.isHidden = true
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        dropHighlightView.isHidden = true
+        guard let owner else { return false }
+        let urls = FileOperations.readURLs(from: sender)
+        guard !urls.isEmpty else { return false }
+        let destURL = owner.columns.last?.url ?? owner.rootURL
+        let isCopy = FileOperations.shouldCopy(for: sender, destination: destURL)
+        owner.onDropFiles?(urls, destURL, isCopy)
+        return true
+    }
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
@@ -852,6 +902,8 @@ final class BrowserColumn: NSView, NSTableViewDataSource, NSTableViewDelegate {
 
     private let table = KeyTableView()
     private let scroll = ColumnScrollView()
+    private let dropHighlightView = DropTargetOverlay()
+    private weak var highlightedDropRowView: NSTableRowView?
 
     /// 外层横向滚动视图：列内的横向手势要交给它，否则点到某一列后整排就滚不动了。
     weak var horizontalScrollTarget: NSScrollView? {
@@ -917,7 +969,31 @@ final class BrowserColumn: NSView, NSTableViewDataSource, NSTableViewDelegate {
             }
             return false
         }
-        table.registerForDraggedTypes([.fileURL])
+        table.draggingDestinationFeedbackStyle = .none
+        table.registerForDraggedTypes(FileOperations.supportedDragTypes)
+        table.setDraggingSourceOperationMask(.every, forLocal: true)
+        table.setDraggingSourceOperationMask(.every, forLocal: false)
+        registerForDraggedTypes(FileOperations.supportedDragTypes)
+        table.onDropHighlightClear = { [weak self] in
+            self?.clearDropHighlight()
+        }
+        table.onFallbackValidateDrop = { [weak self] sender in
+            guard let self else { return [] }
+            let urls = FileOperations.readURLs(from: sender)
+            guard !urls.isEmpty else { return [] }
+            let op = FileOperations.dragOperation(for: sender, destination: self.url)
+            self.updateDropHighlight(targetRow: nil, active: !op.isEmpty)
+            return op
+        }
+        table.onFallbackPerformDrop = { [weak self] sender in
+            self?.clearDropHighlight()
+            guard let self else { return false }
+            let urls = FileOperations.readURLs(from: sender)
+            guard !urls.isEmpty else { return false }
+            let isCopy = FileOperations.shouldCopy(for: sender, destination: self.url)
+            self.onDropFiles?(urls, self.url, isCopy)
+            return true
+        }
         table.urlsForRows = { [weak self] rows in
             guard let self else { return [] }
             return rows.compactMap { r in
@@ -944,12 +1020,21 @@ final class BrowserColumn: NSView, NSTableViewDataSource, NSTableViewDelegate {
         scroll.scrollerStyle = .overlay
         addSubview(scroll)
 
+        dropHighlightView.translatesAutoresizingMaskIntoConstraints = false
+        dropHighlightView.isHidden = true
+        addSubview(dropHighlightView)
+
         let verticalInset: CGFloat = 5.0
         NSLayoutConstraint.activate([
             scroll.topAnchor.constraint(equalTo: topAnchor, constant: verticalInset),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -verticalInset),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -1)
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -1),
+
+            dropHighlightView.topAnchor.constraint(equalTo: topAnchor),
+            dropHighlightView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            dropHighlightView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            dropHighlightView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -1)
         ])
     }
 
@@ -1155,21 +1240,68 @@ final class BrowserColumn: NSView, NSTableViewDataSource, NSTableViewDelegate {
         return items[row].url as NSURL
     }
 
+    func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, willBeginAt screenPoint: NSPoint, forRowIndexes rowIndexes: IndexSet) {
+        table.didStartNativeDrag = true
+    }
+
+    func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+    }
+
+    private func clearDropHighlight() {
+        dropHighlightView.isHidden = true
+        if let prev = highlightedDropRowView {
+            DropHighlightStyle.clearItemHighlight(from: prev)
+            highlightedDropRowView = nil
+        }
+    }
+
+    private func updateDropHighlight(targetRow: Int?, active: Bool) {
+        guard active else {
+            clearDropHighlight()
+            return
+        }
+        if let r = targetRow, r >= 0, let rowView = table.rowView(atRow: r, makeIfNecessary: false) {
+            dropHighlightView.isHidden = true
+            if highlightedDropRowView !== rowView {
+                if let prev = highlightedDropRowView {
+                    DropHighlightStyle.clearItemHighlight(from: prev)
+                }
+                DropHighlightStyle.applyItemHighlight(to: rowView)
+                highlightedDropRowView = rowView
+            }
+        } else {
+            if let prev = highlightedDropRowView {
+                DropHighlightStyle.clearItemHighlight(from: prev)
+                highlightedDropRowView = nil
+            }
+            dropHighlightView.isHidden = false
+        }
+    }
+
     func tableView(_ tableView: NSTableView, validateDrop info: any NSDraggingInfo, proposedRow row: Int, proposedDropOperation dropOperation: NSTableView.DropOperation) -> NSDragOperation {
         let urls = FileOperations.readURLs(from: info)
-        guard !urls.isEmpty else { return [] }
+        guard !urls.isEmpty else {
+            clearDropHighlight()
+            return []
+        }
         let destURL: URL
+        let highlightRow: Int?
         if row >= 0, row < items.count, items[row].isDirectory {
             destURL = items[row].url
             tableView.setDropRow(row, dropOperation: .on)
+            highlightRow = row
         } else {
             destURL = url
             tableView.setDropRow(-1, dropOperation: .on)
+            highlightRow = nil
         }
-        return FileOperations.shouldCopy(for: info, destination: destURL) ? .copy : .move
+        let op = FileOperations.dragOperation(for: info, destination: destURL)
+        updateDropHighlight(targetRow: highlightRow, active: !op.isEmpty)
+        return op
     }
 
     func tableView(_ tableView: NSTableView, acceptDrop info: any NSDraggingInfo, row: Int, dropOperation: NSTableView.DropOperation) -> Bool {
+        clearDropHighlight()
         let urls = FileOperations.readURLs(from: info)
         guard !urls.isEmpty else { return false }
         let destURL: URL
@@ -1182,169 +1314,41 @@ final class BrowserColumn: NSView, NSTableViewDataSource, NSTableViewDelegate {
         onDropFiles?(urls, destURL, isCopy)
         return true
     }
-}
 
-// MARK: - 访达风格圆角行视图
-
-/// 分栏列表行视图：仿访达四边圆角高亮。
-/// - 左右内缩 (5pt)，避免紧贴分栏边界
-/// - 单项选中：四角全圆角 (radius 5.5)
-/// - 连续多选：首行顶角圆角、末行底角圆角、中间行无缝平滑拼接
-class ColumnTableRowView: NSTableRowView {
-
-    override var isSelected: Bool {
-        didSet {
-            needsDisplay = true
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        let urls = FileOperations.readURLs(from: sender)
+        guard !urls.isEmpty else {
+            clearDropHighlight()
+            return []
         }
+        let op = FileOperations.dragOperation(for: sender, destination: url)
+        updateDropHighlight(targetRow: nil, active: !op.isEmpty)
+        return op
     }
 
-    override var isEmphasized: Bool {
-        didSet {
-            needsDisplay = true
-        }
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        draggingEntered(sender)
     }
 
-    override func prepareForReuse() {
-        super.prepareForReuse()
-        needsDisplay = true
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        clearDropHighlight()
     }
 
-    override func drawBackground(in dirtyRect: NSRect) {
-        let baseColor = NSColor.controlBackgroundColor
-        guard AppSettings.showZebraStripes else {
-            baseColor.setFill()
-            bounds.fill()
-            return
-        }
-
-        var candidateView: NSView? = superview
-        var table: NSTableView?
-        while let v = candidateView {
-            if let t = v as? NSTableView {
-                table = t
-                break
-            }
-            candidateView = v.superview
-        }
-        guard let table else {
-            baseColor.setFill()
-            bounds.fill()
-            return
-        }
-
-        let row = table.row(for: self)
-        guard row >= 0 else {
-            baseColor.setFill()
-            bounds.fill()
-            return
-        }
-
-        let stripeColor = NSColor.alternatingContentBackgroundColors.count > 1
-            ? NSColor.alternatingContentBackgroundColors[1]
-            : (baseColor.blended(withFraction: 0.04, of: .labelColor) ?? baseColor)
-        let color = (row % 2 == 1) ? stripeColor : baseColor
-        color.setFill()
-        bounds.fill()
+    override func draggingEnded(_ sender: any NSDraggingInfo) {
+        clearDropHighlight()
     }
 
-    override func drawSelection(in dirtyRect: NSRect) {
-        guard isSelected else { return }
-
-        let horizontalInset: CGFloat = 5.0
-        let cornerRadius: CGFloat = 5.5
-
-        guard let table = superview as? NSTableView else {
-            let path = NSBezierPath(roundedRect: bounds.insetBy(dx: horizontalInset, dy: 0),
-                                    xRadius: cornerRadius, yRadius: cornerRadius)
-            let color = isEmphasized ? NSColor.selectedContentBackgroundColor : NSColor.unemphasizedSelectedContentBackgroundColor
-            color.setFill()
-            path.fill()
-            return
-        }
-
-        let row = table.row(for: self)
-        guard row >= 0 else { return }
-
-        let prevSelected = row > 0 && table.isRowSelected(row - 1)
-        let nextSelected = row < table.numberOfRows - 1 && table.isRowSelected(row + 1)
-
-        let topY: CGFloat = prevSelected ? -0.5 : 0
-        let bottomY: CGFloat = nextSelected ? bounds.height + 0.5 : bounds.height
-
-        // 关键：在 fullWidth 样式或不同滚动容器下，table.bounds.width 往往会比可视区宽 12pt（导致右侧圆角被 Clip 裁切成直角）
-        // 故必须取可视宽度与 bounds.width 的较小值，确保右侧同样留出 5pt 内边距并完整画出所有圆角！
-        let visibleWidth: CGFloat
-        if let clip = table.enclosingScrollView?.contentView, clip.bounds.width > 0 {
-            visibleWidth = clip.bounds.width
-        } else if table.visibleRect.width > 0 {
-            visibleWidth = table.visibleRect.width
-        } else {
-            visibleWidth = bounds.width
-        }
-        let effectiveWidth = min(bounds.width, visibleWidth)
-
-        let rect = NSRect(x: horizontalInset,
-                          y: topY,
-                          width: max(0, effectiveWidth - horizontalInset * 2),
-                          height: max(0, bottomY - topY))
-
-        let path = ColumnTableRowView.selectionPath(rect: rect,
-                                                    roundTop: !prevSelected,
-                                                    roundBottom: !nextSelected,
-                                                    radius: cornerRadius)
-
-        let color = isEmphasized ? NSColor.selectedContentBackgroundColor : NSColor.unemphasizedSelectedContentBackgroundColor
-        color.setFill()
-        path.fill()
-    }
-
-    static func selectionPath(rect: NSRect, roundTop: Bool, roundBottom: Bool, radius: CGFloat) -> NSBezierPath {
-        let path = NSBezierPath()
-        let minX = rect.minX
-        let maxX = rect.maxX
-        let minY = rect.minY
-        let maxY = rect.maxY
-        let r = min(radius, rect.width / 2, rect.height / 2)
-
-        path.move(to: NSPoint(x: minX + (roundTop ? r : 0), y: minY))
-
-        if roundTop {
-            path.line(to: NSPoint(x: maxX - r, y: minY))
-            path.appendArc(from: NSPoint(x: maxX, y: minY), to: NSPoint(x: maxX, y: minY + r), radius: r)
-        } else {
-            path.line(to: NSPoint(x: maxX, y: minY))
-        }
-
-        if roundBottom {
-            path.line(to: NSPoint(x: maxX, y: maxY - r))
-            path.appendArc(from: NSPoint(x: maxX, y: maxY), to: NSPoint(x: maxX - r, y: maxY), radius: r)
-        } else {
-            path.line(to: NSPoint(x: maxX, y: maxY))
-        }
-
-        if roundBottom {
-            path.line(to: NSPoint(x: minX + r, y: maxY))
-            path.appendArc(from: NSPoint(x: minX, y: maxY), to: NSPoint(x: minX, y: maxY - r), radius: r)
-        } else {
-            path.line(to: NSPoint(x: minX, y: maxY))
-        }
-
-        if roundTop {
-            path.line(to: NSPoint(x: minX, y: minY + r))
-            path.appendArc(from: NSPoint(x: minX, y: minY), to: NSPoint(x: minX + r, y: minY), radius: r)
-        } else {
-            path.line(to: NSPoint(x: minX, y: minY))
-        }
-
-        path.close()
-        return path
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        needsDisplay = true
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        clearDropHighlight()
+        let urls = FileOperations.readURLs(from: sender)
+        guard !urls.isEmpty else { return false }
+        let isCopy = FileOperations.shouldCopy(for: sender, destination: url)
+        onDropFiles?(urls, url, isCopy)
+        return true
     }
 }
+
+// MARK: - 访达风格圆角行视图（已抽至 UI/Components/RoundedSelectionRowView.swift）
 
 // MARK: - 单元格
 
@@ -1371,11 +1375,13 @@ private final class ColumnRowCell: NSTableCellView {
             field.autoresizingMask = []
         }
         icon.imageScaling = .scaleProportionallyDown
+        icon.unregisterDraggedTypes()
         title.font = .systemFont(ofSize: 12.5)
         title.lineBreakMode = .byTruncatingMiddle
         title.isEditable = false
         title.isSelectable = false
         chevron.imageScaling = .scaleProportionallyDown
+        chevron.unregisterDraggedTypes()
         chevron.contentTintColor = .tertiaryLabelColor
 
         for field in [icon, title, tagDotsView, chevron] as [NSView] { addSubview(field) }

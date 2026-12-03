@@ -388,6 +388,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(viewMenu, "以列表显示", #selector(listModeAction), "1", [.command])
         add(viewMenu, "以图标显示", #selector(iconModeAction), "2", [.command])
         add(viewMenu, "以分栏显示", #selector(columnModeAction), "3", [.command])
+        add(viewMenu, "以画廊显示", #selector(galleryModeAction), "4", [.command])
         viewMenu.addItem(.separator())
         add(viewMenu, "查看显示选项…", #selector(showDisplayOptionsAction), "j", [.command])
         add(viewMenu, "显示隐藏文件", #selector(toggleHiddenAction), ".", [.command, .shift])
@@ -601,6 +602,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func columnModeAction() {
         activeController?.columnModeAction()
+    }
+
+    @objc private func galleryModeAction() {
+        activeController?.galleryModeAction()
     }
 
     @objc private func layoutPicked(_ sender: NSMenuItem) {

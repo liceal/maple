@@ -54,12 +54,14 @@ enum ViewMode: String, CaseIterable {
     case list    = "list"
     case icons   = "icons"
     case columns = "columns"
+    case gallery = "gallery"
 
     var title: String {
         switch self {
         case .list: return "列表".localized
         case .icons: return "图标".localized
         case .columns: return "分栏".localized
+        case .gallery: return "画廊".localized
         }
     }
  
@@ -68,6 +70,7 @@ enum ViewMode: String, CaseIterable {
         case .list: return "list.bullet"
         case .icons: return "square.grid.2x2"
         case .columns: return "rectangle.split.3x1"
+        case .gallery: return "squares.below.rectangle"
         }
     }
 }
@@ -658,6 +661,19 @@ enum AppSettings {
         set {
             store.set(Double(newValue), forKey: "gridIconSize")
             NotificationCenter.default.post(name: .gridIconSizeDidChange, object: nil)
+        }
+    }
+
+    /// 画廊视图底部缩略图尺寸（44~96pt）。
+    static var galleryIconSize: CGFloat {
+        get {
+            guard let val = store.object(forKey: "galleryIconSize") as? Double, val >= 44 else {
+                return 64
+            }
+            return min(96, max(44, CGFloat(val)))
+        }
+        set {
+            store.set(Double(min(96, max(44, newValue))), forKey: "galleryIconSize")
         }
     }
 

@@ -32,6 +32,7 @@ final class FileIconView: NSView {
     private let flowLayout = NSCollectionViewFlowLayout()
     private let collection = KeyCollectionView()
     private let swipeBadge = SwipeIndicatorBadge()
+    private let dropHighlightView = DropTargetOverlay()
     private var sections: [FileSection] = []
 
     /// 触发回退/前进所需的有效手指水平位移阈值（pt，对标 Chrome 浏览器阻尼手感）。
@@ -71,7 +72,10 @@ final class FileIconView: NSView {
         collection.allowsMultipleSelection = true
         collection.allowsEmptySelection = true
         collection.backgroundColors = [.controlBackgroundColor]
-        collection.registerForDraggedTypes([.fileURL])
+        collection.registerForDraggedTypes(FileOperations.supportedDragTypes)
+        collection.setDraggingSourceOperationMask(.every, forLocal: true)
+        collection.setDraggingSourceOperationMask(.every, forLocal: false)
+        registerForDraggedTypes(FileOperations.supportedDragTypes)
         collection.dataSource = self
         collection.delegate = self
         collection.register(FileIconItem.self, forItemWithIdentifier: FileIconItem.identifier)
@@ -97,6 +101,13 @@ final class FileIconView: NSView {
         }
         collection.onFirstResponderChanged = { [weak self] in
             self?.updateVisibleSelectionStates()
+        }
+        collection.currentFolderURLProvider = { [weak self] in self?.currentFolderURL }
+        collection.onDropFiles = { [weak self] urls, destURL, isCopy in
+            self?.onDropFiles?(urls, destURL, isCopy)
+        }
+        collection.onDropHighlightChange = { [weak self] active in
+            self?.dropHighlightView.isHidden = !active
         }
 
         scroll.translatesAutoresizingMaskIntoConstraints = false
@@ -131,6 +142,10 @@ final class FileIconView: NSView {
         swipeBadge.isHidden = true
         addSubview(swipeBadge)
 
+        dropHighlightView.translatesAutoresizingMaskIntoConstraints = false
+        dropHighlightView.isHidden = true
+        addSubview(dropHighlightView)
+
         badgeLeadingConstraint = swipeBadge.leadingAnchor.constraint(equalTo: leadingAnchor, constant: -44)
         badgeCenterYConstraint = swipeBadge.centerYAnchor.constraint(equalTo: centerYAnchor)
 
@@ -139,6 +154,11 @@ final class FileIconView: NSView {
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+
+            dropHighlightView.topAnchor.constraint(equalTo: topAnchor),
+            dropHighlightView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            dropHighlightView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            dropHighlightView.trailingAnchor.constraint(equalTo: trailingAnchor),
 
             badgeLeadingConstraint,
             badgeCenterYConstraint,
@@ -558,9 +578,20 @@ extension FileIconView: NSCollectionViewDataSource, NSCollectionViewDelegate, NS
 
     // MARK: 拖拽数据源与接收
 
+    func collectionView(_ collectionView: NSCollectionView, canDragItemsAt indexPaths: Set<IndexPath>, with event: NSEvent) -> Bool {
+        return !indexPaths.isEmpty
+    }
+
     func collectionView(_ collectionView: NSCollectionView, pasteboardWriterForItemAt indexPath: IndexPath) -> (any NSPasteboardWriting)? {
         guard let item = item(at: indexPath) else { return nil }
         return item.url as NSURL
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession, willBeginAt screenPoint: NSPoint, forItemsAt indexPaths: Set<IndexPath>) {
+        collection.didStartNativeDrag = true
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, draggingSession session: NSDraggingSession, endedAt screenPoint: NSPoint, dragOperation operation: NSDragOperation) {
     }
 
     func collectionView(_ collectionView: NSCollectionView, validateDrop draggingInfo: any NSDraggingInfo, proposedIndexPath proposedDropIndexPath: AutoreleasingUnsafeMutablePointer<NSIndexPath>, dropOperation proposedDropOperation: UnsafeMutablePointer<NSCollectionView.DropOperation>) -> NSDragOperation {
@@ -576,7 +607,7 @@ extension FileIconView: NSCollectionViewDataSource, NSCollectionViewDelegate, NS
             destURL = current
             proposedDropOperation.pointee = .before
         }
-        return FileOperations.shouldCopy(for: draggingInfo, destination: destURL) ? .copy : .move
+        return FileOperations.dragOperation(for: draggingInfo, destination: destURL)
     }
 
     func collectionView(_ collectionView: NSCollectionView, acceptDrop draggingInfo: any NSDraggingInfo, indexPath: IndexPath, dropOperation: NSCollectionView.DropOperation) -> Bool {
@@ -590,6 +621,37 @@ extension FileIconView: NSCollectionViewDataSource, NSCollectionViewDelegate, NS
             destURL = current
         }
         let isCopy = FileOperations.shouldCopy(for: draggingInfo, destination: destURL)
+        onDropFiles?(urls, destURL, isCopy)
+        return true
+    }
+
+    // MARK: 容器兜底接收拖拽（空文件夹或列表外空白区域）
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        let urls = FileOperations.readURLs(from: sender)
+        guard !urls.isEmpty, let destURL = currentFolderURL else { return [] }
+        let op = FileOperations.dragOperation(for: sender, destination: destURL)
+        dropHighlightView.isHidden = op.isEmpty
+        return op
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        draggingEntered(sender)
+    }
+
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        dropHighlightView.isHidden = true
+    }
+
+    override func draggingEnded(_ sender: any NSDraggingInfo) {
+        dropHighlightView.isHidden = true
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        dropHighlightView.isHidden = true
+        let urls = FileOperations.readURLs(from: sender)
+        guard !urls.isEmpty, let destURL = currentFolderURL else { return false }
+        let isCopy = FileOperations.shouldCopy(for: sender, destination: destURL)
         onDropFiles?(urls, destURL, isCopy)
         return true
     }
@@ -607,15 +669,19 @@ final class KeyCollectionView: NSCollectionView {
     var onFirstResponderChanged: (() -> Void)?
     var onTriggerRename: ((IndexPath) -> Void)?
     var isPointInName: ((IndexPath, NSPoint) -> Bool)?
+    var currentFolderURLProvider: (() -> URL?)?
+    var onDropFiles: (([URL], URL, Bool) -> Void)?
+    var onDropHighlightChange: ((Bool) -> Void)?
+    var didStartNativeDrag = false
 
-    private var potentialRenamePath: IndexPath?
+    private weak var highlightedFolderItem: NSCollectionViewItem?
+
     private var pendingRenameWorkItem: DispatchWorkItem?
     private var mouseDidDrag = false
     private var dragStartPoint: NSPoint?
     private var dragStartWindowPoint: NSPoint?
     private var dragInitialSelection: Set<IndexPath> = []
     private var isRubberBandDragging = false
-    private var didClickOnMultiSelection = false
 
     override var acceptsFirstResponder: Bool { true }
 
@@ -661,7 +727,7 @@ final class KeyCollectionView: NSCollectionView {
         pendingRenameWorkItem?.cancel()
         pendingRenameWorkItem = nil
         mouseDidDrag = false
-        potentialRenamePath = nil
+        didStartNativeDrag = false
         dragStartWindowPoint = event.locationInWindow
 
         let wasEditingBeforeClick: Bool
@@ -689,7 +755,6 @@ final class KeyCollectionView: NSCollectionView {
 
         // 双击：立即打开对应项目（0 延迟原生手感）
         if event.clickCount >= 2 {
-            didClickOnMultiSelection = false
             if let path = clickedPath, let item = itemProvider?(path) {
                 if !selectionIndexPaths.contains(path) {
                     selectionIndexPaths = [path]
@@ -717,20 +782,23 @@ final class KeyCollectionView: NSCollectionView {
             }
         }
 
-        if !didEndEditingOnThisClick, let path = clickedPath, wasAlreadySingleSelected, hitName, !event.modifierFlags.contains(.command), !event.modifierFlags.contains(.shift) {
-            potentialRenamePath = path
-        }
+        let renameCandidate: IndexPath? = (!didEndEditingOnThisClick && wasAlreadySingleSelected && hitName && !event.modifierFlags.contains(.command) && !event.modifierFlags.contains(.shift)) ? clickedPath : nil
 
-        // 如果用户在已多选的项目中点击了其中某一项，且未按 ⌘ / ⇧：
-        // 延迟至鼠标抬起时再单选它，以便在拖拽时能完整带出所有选中的文件
-        if let path = clickedPath, selectionIndexPaths.contains(path), selectionIndexPaths.count > 1, !event.modifierFlags.contains(.command), !event.modifierFlags.contains(.shift) {
-            didClickOnMultiSelection = true
-        } else if wasAlreadySingleSelected {
-            // 已被单独选中的项再次单击：保留选中，使后续 mouseUp 能准确收到事件并触发重命名
-            window?.makeFirstResponder(self)
-        } else {
-            didClickOnMultiSelection = false
-            super.mouseDown(with: event)
+        // 全权交由 NSCollectionView 原生 mouseDown 处理选中、框选与跨窗口/跨窗格原生拖拽（与 QSpace / 访达一致）
+        super.mouseDown(with: event)
+        onSelectionChanged?()
+
+        // 若未发生拖拽，且是对已单选项文件名的单次单击：延迟双击间隔触发就地重命名
+        if !didStartNativeDrag, !mouseDidDrag, let p = renameCandidate,
+           selectionIndexPaths.count == 1, selectionIndexPaths.contains(p), event.clickCount == 1 {
+            let delay = NSEvent.doubleClickInterval
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, !self.mouseDidDrag, !self.didStartNativeDrag,
+                      self.selectionIndexPaths.count == 1, self.selectionIndexPaths.contains(p) else { return }
+                self.onTriggerRename?(p)
+            }
+            pendingRenameWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
         }
     }
 
@@ -738,40 +806,10 @@ final class KeyCollectionView: NSCollectionView {
         let curWindow = event.locationInWindow
         let startWindow = dragStartWindowPoint ?? curWindow
         let dist = hypot(curWindow.x - startWindow.x, curWindow.y - startWindow.y)
-
-        // 仅当位移达到系统拖拽阈值（>= 3pt）时才视为拖拽
-        // 触摸板微小晃动（< 3pt）保留重命名状态，不触发拖动
         if dist >= 3.0 {
             mouseDidDrag = true
-            potentialRenamePath = nil
             pendingRenameWorkItem?.cancel()
             pendingRenameWorkItem = nil
-        }
-
-        guard mouseDidDrag else { return }
-
-        // 1. 若拖拽起始于某一个文件图标且位移超过 3pt：启动文件拖拽！
-        if !isRubberBandDragging, let start = dragStartPoint {
-            let pathsToDrag: Set<IndexPath>
-            if let clicked = indexPathForItem(at: start) {
-                if selectionIndexPaths.contains(clicked) {
-                    pathsToDrag = selectionIndexPaths
-                } else {
-                    selectionIndexPaths = [clicked]
-                    onSelectionChanged?()
-                    pathsToDrag = [clicked]
-                }
-                let urls = pathsToDrag.compactMap { itemProvider?($0)?.url }
-                if !urls.isEmpty {
-                    let items = FileDragHelper.createDraggingItems(for: urls, at: start)
-                    let session = beginDraggingSession(with: items, event: event, source: self)
-                    session.animatesToStartingPositionsOnCancelOrFail = true
-                    dragStartPoint = nil
-                    didClickOnMultiSelection = false
-                    dragStartWindowPoint = nil
-                    return
-                }
-            }
         }
 
         super.mouseDragged(with: event)
@@ -812,52 +850,105 @@ final class KeyCollectionView: NSCollectionView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        let didDrag = mouseDidDrag
-        let targetPath = potentialRenamePath
-        potentialRenamePath = nil
-
-        if didClickOnMultiSelection && !didDrag {
-            if let start = dragStartPoint, let clicked = indexPathForItem(at: start) {
-                selectionIndexPaths = [clicked]
-            }
-        }
-        didClickOnMultiSelection = false
         isRubberBandDragging = false
         dragStartPoint = nil
         dragStartWindowPoint = nil
         mouseDidDrag = false
         super.mouseUp(with: event)
         onSelectionChanged?()
+    }
 
-        // 访达同款：未拖拽、单选状态、单次单击且在同一个有效项上抬起时，延迟双击间隔触发就地重命名
-        if !didDrag, let p = targetPath, selectionIndexPaths.count == 1, selectionIndexPaths.contains(p), event.clickCount == 1 {
-            let delay = NSEvent.doubleClickInterval
-            let work = DispatchWorkItem { [weak self] in
-                guard let self, !self.mouseDidDrag, self.selectionIndexPaths.count == 1, self.selectionIndexPaths.contains(p) else { return }
-                self.onTriggerRename?(p)
-            }
-            pendingRenameWorkItem = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    private func resolveDropTarget(for sender: any NSDraggingInfo) -> ([URL], URL, IndexPath?)? {
+        let urls = FileOperations.readURLs(from: sender)
+        guard !urls.isEmpty else { return nil }
+        let localPoint = convert(sender.draggingLocation, from: nil)
+        if let ip = indexPathForItem(at: localPoint),
+           let targetItem = itemProvider?(ip),
+           targetItem.isDirectory {
+            return (urls, targetItem.url, ip)
+        }
+        guard let current = currentFolderURLProvider?() else { return nil }
+        return (urls, current, nil)
+    }
+
+    private func clearDropHighlight() {
+        onDropHighlightChange?(false)
+        if let prev = highlightedFolderItem {
+            DropHighlightStyle.clearItemHighlight(from: prev.view)
+            highlightedFolderItem = nil
         }
     }
 
-    override func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        return [.copy, .move, .generic]
+    private func updateDropHighlight(folderIndexPath: IndexPath?) {
+        if let ip = folderIndexPath, let folderItem = item(at: ip) {
+            onDropHighlightChange?(false)
+            if highlightedFolderItem !== folderItem {
+                if let prev = highlightedFolderItem {
+                    DropHighlightStyle.clearItemHighlight(from: prev.view)
+                }
+                DropHighlightStyle.applyItemHighlight(to: folderItem.view)
+                highlightedFolderItem = folderItem
+            }
+        } else {
+            if let prev = highlightedFolderItem {
+                DropHighlightStyle.clearItemHighlight(from: prev.view)
+                highlightedFolderItem = nil
+            }
+            onDropHighlightChange?(true)
+        }
     }
 
-    override func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
-        mouseDidDrag = true
-        potentialRenamePath = nil
-        pendingRenameWorkItem?.cancel()
-        pendingRenameWorkItem = nil
-        dragStartPoint = nil
-        dragStartWindowPoint = nil
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        guard let (_, destURL, folderIP) = resolveDropTarget(for: sender) else {
+            clearDropHighlight()
+            return []
+        }
+        let op = FileOperations.dragOperation(for: sender, destination: destURL)
+        if op.isEmpty {
+            clearDropHighlight()
+        } else {
+            updateDropHighlight(folderIndexPath: folderIP)
+        }
+        return op
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        guard let (_, destURL, folderIP) = resolveDropTarget(for: sender) else {
+            clearDropHighlight()
+            return []
+        }
+        let op = FileOperations.dragOperation(for: sender, destination: destURL)
+        if op.isEmpty {
+            clearDropHighlight()
+        } else {
+            updateDropHighlight(folderIndexPath: folderIP)
+        }
+        return op
+    }
+
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        clearDropHighlight()
+    }
+
+    override func draggingEnded(_ sender: any NSDraggingInfo) {
+        clearDropHighlight()
+    }
+
+    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        return resolveDropTarget(for: sender) != nil
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        clearDropHighlight()
+        guard let (urls, destURL, _) = resolveDropTarget(for: sender) else { return false }
+        let isCopy = FileOperations.shouldCopy(for: sender, destination: destURL)
+        onDropFiles?(urls, destURL, isCopy)
+        return true
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         pendingRenameWorkItem?.cancel()
         pendingRenameWorkItem = nil
-        potentialRenamePath = nil
 
         window?.makeFirstResponder(self)
         onActivate?()
@@ -941,6 +1032,7 @@ final class FileIconItem: NSCollectionViewItem {
 
         iconView.translatesAutoresizingMaskIntoConstraints = false
         iconView.imageScaling = .scaleProportionallyUpOrDown
+        iconView.unregisterDraggedTypes()
         iconContainer.addSubview(iconView)
 
         // 3. 文本高亮胶囊（在 label 下层，跟随 label 尺寸紧贴包裹）
@@ -1169,269 +1261,5 @@ final class IconSectionHeader: NSView {
     func configure(title: String, hidden: Bool) {
         label.stringValue = title.uppercased()
         label.isHidden = hidden
-    }
-}
-
-// MARK: - 支持双指横向滑动手势的滚动容器
-
-final class IconScrollView: OverlayScrollView {
-
-    var canSwipe: (() -> Bool)?
-    var canSwipeDirection: ((_ isBack: Bool) -> Bool)?
-    var onSwipeBegin: (() -> Void)?
-    var onSwipeChange: ((CGFloat) -> Void)?
-    var onSwipeEnd: ((_ totalFingerDX: CGFloat, _ velocityX: CGFloat, _ cancelled: Bool) -> Void)?
-
-    private enum GestureMode {
-        case undecided
-        case nativeScroll
-        case horizontalSwipe
-    }
-
-    /// 起手防误触死区（pt）：手指明确横向滑过该距离且角度纯粹才进入前进/后退手势
-    private static let swipeActivationDeadzone: CGFloat = 22
-
-    private var mode: GestureMode = .undecided
-    private var accumulatedFingerDX: CGFloat = 0
-    private var accumulatedFingerDY: CGFloat = 0
-    private var swipeStartOffsetX: CGFloat = 0
-    private var lastVelocityX: CGFloat = 0
-    private var suppressMomentum: Bool = false
-    private var atLeftEdgeAtStart: Bool = true
-    private var atRightEdgeAtStart: Bool = true
-
-    override func scrollWheel(with event: NSEvent) {
-        // 若当前视图禁止左右滑动前进/后退（如标签视图、「所有标签…」等），直接走原生滚动
-        if let canSwipe, !canSwipe() {
-            mode = .undecided
-            suppressMomentum = false
-            super.scrollWheel(with: event)
-            return
-        }
-        // 仅对触摸板 / Magic Mouse 高精度连续手势启用丝滑横向滑动导航
-        guard event.hasPreciseScrollingDeltas else {
-            super.scrollWheel(with: event)
-            return
-        }
-
-        // 若刚刚结束一次横向滑动，吞掉余留的惯性滚动事件，防止误触发二次导航或抖动
-        if event.momentumPhase != [] {
-            if suppressMomentum { return }
-            super.scrollWheel(with: event)
-            return
-        }
-
-        if event.phase == .began || event.phase == .mayBegin {
-            mode = .undecided
-            accumulatedFingerDX = 0
-            accumulatedFingerDY = 0
-            swipeStartOffsetX = 0
-            lastVelocityX = 0
-            suppressMomentum = false
-            updateHorizontalEdgeStateAtStart()
-        }
-
-        // 将滚动增量还原为物理手指在触摸板上的真实位移方向：
-        // fingerDX > 0 始终代表「双指向右滑动」（回退上一级），fingerDX < 0 代表「双指向左滑动」（前进）
-        let fingerDX = event.isDirectionInvertedFromDevice ? event.scrollingDeltaX : -event.scrollingDeltaX
-        let fingerDY = event.isDirectionInvertedFromDevice ? event.scrollingDeltaY : -event.scrollingDeltaY
-
-        if event.phase == .changed {
-            accumulatedFingerDX += fingerDX
-            accumulatedFingerDY += fingerDY
-            lastVelocityX = fingerDX
-
-            if mode == .undecided {
-                let absX = abs(accumulatedFingerDX)
-                let absY = abs(accumulatedFingerDY)
-
-                // 1. 若存在可水平滚动的内容（如宽列表），且当前手势方向是在正常滚动内容，则立即交由原生滚动
-                if hasHorizontallyScrollableContent {
-                    if accumulatedFingerDX > 3 && !atLeftEdgeAtStart {
-                        mode = .nativeScroll
-                    } else if accumulatedFingerDX < -3 && !atRightEdgeAtStart {
-                        mode = .nativeScroll
-                    }
-                }
-
-                // 2. 起手一旦出现明显纵向分量，立即锁定为原生滚动，绝不抢占上下浏览
-                if mode == .undecided {
-                    if absY > 8 && absY > absX * 0.75 {
-                        mode = .nativeScroll
-                    } else if absX >= Self.swipeActivationDeadzone {
-                        if absX > absY * 2.0 {
-                            let isBack = (accumulatedFingerDX >= 0)
-                            let edgeAllows = !hasHorizontallyScrollableContent
-                                || (isBack ? atLeftEdgeAtStart : atRightEdgeAtStart)
-                            if edgeAllows {
-                                mode = .horizontalSwipe
-                                swipeStartOffsetX = accumulatedFingerDX
-                                suppressMomentum = true
-                                onSwipeBegin?()
-                            } else {
-                                mode = .nativeScroll
-                            }
-                        } else {
-                            mode = .nativeScroll
-                        }
-                    }
-                }
-            }
-
-            if mode == .horizontalSwipe {
-                let effectiveDX = accumulatedFingerDX - swipeStartOffsetX
-                onSwipeChange?(effectiveDX)
-                return
-            }
-        }
-
-        if event.phase == .ended || event.phase == .cancelled {
-            if mode == .horizontalSwipe {
-                let cancelled = (event.phase == .cancelled)
-                let effectiveDX = accumulatedFingerDX - swipeStartOffsetX
-                onSwipeEnd?(effectiveDX, lastVelocityX, cancelled)
-                mode = .undecided
-                return
-            }
-            mode = .undecided
-        }
-
-        super.scrollWheel(with: event)
-    }
-
-    private var hasHorizontallyScrollableContent: Bool {
-        guard hasHorizontalScroller, let doc = documentView else { return false }
-        return doc.frame.width > contentView.bounds.width + 1.0
-    }
-
-    private func updateHorizontalEdgeStateAtStart() {
-        guard hasHorizontallyScrollableContent, let doc = documentView else {
-            atLeftEdgeAtStart = true
-            atRightEdgeAtStart = true
-            return
-        }
-        let clipBounds = contentView.bounds
-        atLeftEdgeAtStart = clipBounds.minX <= 1.0
-        atRightEdgeAtStart = clipBounds.maxX >= doc.frame.width - 1.0
-    }
-}
-
-// MARK: - 浏览器风格边缘滑动指示器（圆形箭头徽标）
-
-final class SwipeIndicatorBadge: NSView {
-    static let diameter: CGFloat = 40
-
-    private let circleLayer = CAShapeLayer()
-    private let arrowView = NSImageView()
-    private var isBackDirection: Bool = true
-    private var isArmedState: Bool = false
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        layer?.masksToBounds = false
-
-        circleLayer.frame = NSRect(x: 0, y: 0, width: Self.diameter, height: Self.diameter)
-        circleLayer.path = CGPath(ellipseIn: circleLayer.bounds, transform: nil)
-        circleLayer.lineWidth = 1
-        circleLayer.shadowColor = NSColor.black.cgColor
-        circleLayer.shadowOpacity = 0.22
-        circleLayer.shadowRadius = 6
-        circleLayer.shadowOffset = CGSize(width: 0, height: -1)
-        layer?.addSublayer(circleLayer)
-
-        arrowView.translatesAutoresizingMaskIntoConstraints = false
-        arrowView.imageScaling = .scaleProportionallyDown
-        arrowView.wantsLayer = true
-        addSubview(arrowView)
-
-        NSLayoutConstraint.activate([
-            arrowView.centerXAnchor.constraint(equalTo: centerXAnchor),
-            arrowView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            arrowView.widthAnchor.constraint(equalToConstant: 18),
-            arrowView.heightAnchor.constraint(equalToConstant: 18)
-        ])
-
-        updateAppearance()
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    func configure(isBack: Bool, progress: CGFloat, isArmed: Bool) {
-        let directionChanged = (isBackDirection != isBack)
-        let armedChanged = (isArmedState != isArmed)
-        isBackDirection = isBack
-        isArmedState = isArmed
-
-        if directionChanged || arrowView.image == nil {
-            let symbolName = isBack ? "chevron.left" : "chevron.right"
-            arrowView.image = Theme.symbol(symbolName, size: 14, weight: .bold)
-        }
-
-        if armedChanged || directionChanged {
-            updateAppearance()
-        }
-
-        // 从小变大：从 0.35 开始平滑放大至 1.0，达标超额时提供弹性质感 (至 1.08)
-        let clamped = min(1.0, max(0.0, progress))
-        let ease = sin(clamped * .pi / 2)
-        let scale: CGFloat
-        if isArmed {
-            scale = 1.0 + min(0.08, max(0.0, progress - 1.0) * 0.22)
-        } else {
-            scale = 0.35 + 0.65 * ease
-        }
-
-        let center = CGPoint(x: Self.diameter * 0.5, y: Self.diameter * 0.5)
-        var t = CATransform3DIdentity
-        t = CATransform3DTranslate(t, center.x, center.y, 0)
-        t = CATransform3DScale(t, scale, scale, 1)
-        t = CATransform3DTranslate(t, -center.x, -center.y, 0)
-
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        self.layer?.transform = t
-        CATransaction.commit()
-    }
-
-    func resetScale(animated: Bool) {
-        let center = CGPoint(x: Self.diameter * 0.5, y: Self.diameter * 0.5)
-        var t = CATransform3DIdentity
-        t = CATransform3DTranslate(t, center.x, center.y, 0)
-        t = CATransform3DScale(t, 0.35, 0.35, 1)
-        t = CATransform3DTranslate(t, -center.x, -center.y, 0)
-
-        if animated {
-            let anim = CABasicAnimation(keyPath: "transform")
-            anim.fromValue = self.layer?.transform
-            anim.toValue = t
-            anim.duration = 0.16
-            anim.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            self.layer?.add(anim, forKey: "swipeResetScale")
-        }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        self.layer?.transform = t
-        CATransaction.commit()
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateAppearance()
-    }
-
-    private func updateAppearance() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        if isArmedState {
-            circleLayer.fillColor = NSColor.controlAccentColor.cgColor
-            circleLayer.strokeColor = NSColor.white.withAlphaComponent(0.25).cgColor
-            arrowView.contentTintColor = .white
-        } else {
-            circleLayer.fillColor = NSColor.windowBackgroundColor.withAlphaComponent(0.95).cgColor
-            circleLayer.strokeColor = NSColor.separatorColor.withAlphaComponent(0.45).cgColor
-            arrowView.contentTintColor = .labelColor
-        }
-        CATransaction.commit()
     }
 }

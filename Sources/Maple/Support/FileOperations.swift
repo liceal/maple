@@ -9,97 +9,44 @@ extension Notification.Name {
     static let showHiddenFilesDidChange = Notification.Name("MapleShowHiddenFilesDidChangeNotification")
 }
 
-// MARK: - 拖拽项生成辅助工具
-
-enum FileDragHelper {
-
-    /// 为给定的文件 URL 列表生成原生拖拽项。
-    /// - Parameters:
-    ///   - urls: 选中的文件 URL
-    ///   - pointInView: 鼠标在当前视图内的坐标
-    /// - Returns: 可供 beginDraggingSession 使用的 NSDraggingItem 数组
-    static func createDraggingItems(for urls: [URL], at pointInView: NSPoint) -> [NSDraggingItem] {
-        guard !urls.isEmpty else { return [] }
-        var items: [NSDraggingItem] = []
-        let count = urls.count
-
-        for (index, url) in urls.enumerated() {
-            let item = NSDraggingItem(pasteboardWriter: url as NSURL)
-
-            if index == 0 {
-                // 主视觉：在鼠标指针下方显示带轻微阴影的文件图标；若为多选则附带数字角标
-                let iconSize: CGFloat = 36
-                let icon = NSWorkspace.shared.icon(forFile: url.path)
-                icon.size = NSSize(width: iconSize, height: iconSize)
-
-                let imageSize: NSSize
-                let dragImage: NSImage
-
-                if count > 1 {
-                    let badgeText = "\(count)" as NSString
-                    let font = NSFont.systemFont(ofSize: 11, weight: .bold)
-                    let attrs: [NSAttributedString.Key: Any] = [
-                        .font: font,
-                        .foregroundColor: NSColor.white
-                    ]
-                    let textSize = badgeText.size(withAttributes: attrs)
-                    let badgeW = max(textSize.width + 12, 20)
-                    let badgeH: CGFloat = 18
-
-                    imageSize = NSSize(width: iconSize + badgeW - 6, height: iconSize + 6)
-                    dragImage = NSImage(size: imageSize)
-                    dragImage.lockFocus()
-
-                    icon.draw(in: NSRect(x: 0, y: 0, width: iconSize, height: iconSize))
-
-                    let badgeRect = NSRect(x: iconSize - 8, y: iconSize - 14, width: badgeW, height: badgeH)
-                    let badgePath = NSBezierPath(roundedRect: badgeRect, xRadius: badgeH / 2, yRadius: badgeH / 2)
-                    NSColor.systemRed.setFill()
-                    badgePath.fill()
-
-                    let textPoint = NSPoint(
-                        x: badgeRect.minX + (badgeW - textSize.width) / 2,
-                        y: badgeRect.minY + (badgeH - textSize.height) / 2
-                    )
-                    badgeText.draw(at: textPoint, withAttributes: attrs)
-                    dragImage.unlockFocus()
-                } else {
-                    imageSize = NSSize(width: iconSize, height: iconSize)
-                    dragImage = icon
-                }
-
-                let frame = NSRect(
-                    x: pointInView.x - iconSize / 2,
-                    y: pointInView.y - iconSize / 2,
-                    width: imageSize.width,
-                    height: imageSize.height
-                )
-                item.setDraggingFrame(frame, contents: dragImage)
-            } else {
-                // 其余副选项目分配微小尺寸占位，确保剪贴板持有完整文件集合
-                item.setDraggingFrame(NSRect(x: pointInView.x, y: pointInView.y, width: 1, height: 1), contents: NSImage())
-            }
-
-            items.append(item)
-        }
-        return items
-    }
-}
-
 // MARK: - 跨窗格 / 跨视图文件传输核心
 
 enum FileOperations {
 
-    /// 从拖拽粘贴板中读取有效的本地文件 URL 列表
+    static let supportedDragTypes: [NSPasteboard.PasteboardType] = [
+        .fileURL,
+        NSPasteboard.PasteboardType("NSFilenamesPboardType")
+    ]
+
+    /// 从拖拽粘贴板中读取有效的本地文件 URL 列表（自动将 Finder 的 file reference URL 解析为标准路径 URL）
     static func readURLs(from info: NSDraggingInfo) -> [URL] {
         let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
-        if let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL], !urls.isEmpty {
-            return urls
+        if let nsurls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [NSURL], !nsurls.isEmpty {
+            return nsurls.compactMap { ($0.filePathURL ?? ($0 as URL)) }
         }
-        if let paths = info.draggingPasteboard.propertyList(forType: .init("NSFilenamesPboardType")) as? [String] {
+        if let paths = info.draggingPasteboard.propertyList(forType: .init("NSFilenamesPboardType")) as? [String], !paths.isEmpty {
             return paths.map { URL(fileURLWithPath: $0) }
         }
+        if let str = info.draggingPasteboard.string(forType: .fileURL), let url = URL(string: str), url.isFileURL {
+            return [(url as NSURL).filePathURL ?? url]
+        }
         return []
+    }
+
+    /// 根据源端允许的操作掩码与目标目录协商最终的拖拽操作（兼容访达及其他第三方应用）
+    static func dragOperation(for info: NSDraggingInfo, destination: URL) -> NSDragOperation {
+        let mask = info.draggingSourceOperationMask
+        let wantsCopy = shouldCopy(for: info, destination: destination)
+        if wantsCopy {
+            if mask.contains(.copy) { return .copy }
+            if mask.contains(.generic) { return .generic }
+            if mask.contains(.move) { return .move }
+        } else {
+            if mask.contains(.move) { return .move }
+            if mask.contains(.copy) { return .copy }
+            if mask.contains(.generic) { return .generic }
+        }
+        return mask.contains(.copy) ? .copy : (mask.contains(.move) ? .move : .generic)
     }
 
     /// 判断拖拽放置时应当复制还是移动：

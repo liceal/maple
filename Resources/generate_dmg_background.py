@@ -2,11 +2,11 @@ import os
 from PIL import Image, ImageDraw, ImageFont
 
 def generate_dmg_background(output_path):
-    # Finder 窗口外框设为 560 x 440 pt（扣除顶部 28pt 标题栏后，内部可视区高度为 412 pt）
-    # 背景图逻辑尺寸设为 560 x 408 pt，确保背景图与图标均完全处于 412pt 可视区内，零滚动条！
+    # Finder 窗口外框设为 560 x 340 pt（扣除顶部 28pt 标题栏后，内部可视区高度为 312 pt）
+    # 背景图逻辑尺寸设为 560 x 308 pt，纯净居中无多余空白，零滚动条！
     SCALE = 2
     WIDTH_PT = 560
-    HEIGHT_PT = 408
+    HEIGHT_PT = 308
     WIDTH_PX = WIDTH_PT * SCALE
     HEIGHT_PX = HEIGHT_PT * SCALE
 
@@ -171,4 +171,3 @@ if __name__ == "__main__":
     script_dir = os.path.dirname(os.path.abspath(__file__))
     target = os.path.join(script_dir, "dmg_background.png")
     generate_dmg_background(target)
-    generate_small_helper_icons(script_dir)

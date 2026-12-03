@@ -127,20 +127,20 @@
     <!-- 全屏漫游背景落叶图层 -->
     <div id="ambient-leaf-layer" class="fixed inset-0 pointer-events-none overflow-hidden z-0"></div>
 
-    <!-- 主容器：低调内敛极简居中 -->
-    <main class="max-w-2xl w-full mx-auto my-auto pt-16 pb-8 relative z-10 flex flex-col items-center gap-7 text-center">
+    <!-- 主容器：参考 Input Source Pro 结构，首屏下载 + 图文功能展示 + 功能网格 + 开发者的话 -->
+    <main class="max-w-4xl w-full mx-auto my-auto pt-16 pb-12 relative z-10 flex flex-col items-center gap-16 text-center">
 
-        <!-- =================== 1. 居中文件下载核心区 =================== -->
+        <!-- =================== 1. Hero 首屏核心下载区 =================== -->
         <section class="flex flex-col items-center w-full">
             
             <!-- 文件夹主体舞台 (物理夹层结构：背板 z:10 -> 枫叶 z:20 -> 前盖 z:30) -->
-            <div id="folder-stage" class="relative w-44 h-44 cursor-pointer icon-warmth mb-3 select-none" onclick="triggerNaturalFalling()" data-i18n-title="folder_tip" title="点击重播落叶直接滑入文件夹">
+            <div id="folder-stage" class="relative w-40 h-40 cursor-pointer icon-warmth mb-3 select-none" onclick="triggerNaturalFalling()" data-i18n-title="folder_tip" title="点击重播落叶直接滑入文件夹">
                 <!-- 1. 文件夹后背板 (底座，z-index: 10) -->
                 <img id="folder-back" src="assets/installer_folder_back.png" alt="Folder Back" class="absolute inset-0 w-full h-full object-contain z-10 pointer-events-none transition-transform duration-300">
 
                 <!-- 2. 主角枫叶 (中间夹层，z-index: 20！初始隐藏在天际，随动画自然飘落入袋) -->
                 <img id="hero-leaf" src="assets/installer_leaf.png" alt="Maple Leaf" 
-                     class="absolute left-1/2 -translate-x-1/2 w-[124px] h-[124px] object-contain z-20 pointer-events-none will-change-transform opacity-0"
+                     class="absolute left-1/2 -translate-x-1/2 w-[112px] h-[112px] object-contain z-20 pointer-events-none will-change-transform opacity-0"
                      style="top: -280px; transform: translateX(-50%) scale(1.35);">
 
                 <!-- 3. 文件夹前封皮 (前盖，z-index: 30！遮挡枫叶下半部) -->
@@ -150,11 +150,16 @@
                 <div id="combine-flare" class="absolute inset-0 rounded-full bg-amber-500/35 blur-2xl opacity-0 transition-opacity duration-1000 z-40 pointer-events-none"></div>
             </div>
 
-            <!-- 产品标题 -->
-            <div class="mb-1">
-                <h1 class="text-4xl font-black sdv-title-text tracking-tight">Maple</h1>
+            <!-- 产品标题与副标题 -->
+            <div class="mb-2">
+                <h1 class="text-4xl sm:text-5xl font-black sdv-title-text tracking-tight">Maple</h1>
             </div>
-            <p data-i18n="subtitle" class="text-xs font-bold text-[#683315] mb-5 tracking-wide">macOS 多窗格文件管理器</p>
+            <p data-i18n="hero_tagline" class="text-sm sm:text-base font-bold text-[#683315] mb-2 max-w-xl leading-relaxed">
+                为 macOS 打造的极速、原生多窗格文件管理器，让每一次整理都游刃有余。
+            </p>
+            <p data-i18n="hero_meta" class="text-xs font-medium text-[#733c19]/80 mb-6">
+                免费开源 · 支持 macOS 13+ · 原生 Swift + AppKit
+            </p>
 
             <!-- 下载按钮组 (直链极速下载) -->
             <div class="w-full max-w-lg flex flex-col sm:flex-row gap-3 mb-4">
@@ -174,9 +179,9 @@
                 </a>
             </div>
 
-            <!-- 星露谷公告栏木牌终端框（支持 curl / brew 切换）与右侧小问号帮助按钮 -->
-            <div class="w-full max-w-lg flex flex-wrap sm:flex-nowrap items-center justify-center gap-2">
-                <div class="flex-1 min-w-0 flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[#fef8ed] border-2 border-[#733c19] shadow-[0_3px_0_#4d240c] text-xs font-mono text-[#431f0a] overflow-hidden">
+            <!-- 星露谷公告栏木牌终端框（支持 curl / brew 切换） -->
+            <div class="w-full max-w-lg flex items-center justify-center mb-10">
+                <div class="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[#fef8ed] border-2 border-[#733c19] shadow-[0_3px_0_#4d240c] text-xs font-mono text-[#431f0a] overflow-hidden">
                     <div class="inline-flex items-center p-0.5 rounded bg-[#e8cfa9] border border-[#733c19]/40 shrink-0 font-sans text-[10.5px] font-bold">
                         <button type="button" id="tab-curl" onclick="switchInstallTab('curl')" class="px-1.5 py-0.5 rounded bg-[#733c19] text-[#fef8ed] shadow-sm transition-all cursor-pointer">curl</button>
                         <button type="button" id="tab-brew" onclick="switchInstallTab('brew')" class="px-1.5 py-0.5 rounded text-[#683315] hover:text-[#431f0a] transition-all cursor-pointer">brew</button>
@@ -189,61 +194,131 @@
                         <span id="copy-text" data-i18n="copy_btn">复制</span>
                     </button>
                 </div>
+            </div>
 
-                <!-- 问号帮助按钮（点击弹出修复流程与工具弹窗） -->
-                <button onclick="openHelpModal()" data-i18n-title="help_btn_tip" title="首次打开提示身份不明或已损坏？点击查看解决流程与工具"
-                        class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#fef8ed] hover:bg-[#fff9f0] border-2 border-[#733c19] shadow-[0_3px_0_#4d240c] active:translate-y-[2px] active:shadow-[0_1px_0_#4d240c] transition text-xs font-bold text-[#54270f] cursor-pointer select-none">
-                    <span class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-[#c2531a] text-[#fff9f0] text-[11px] font-black leading-none">?</span>
-                    <span data-i18n="help_btn_label" class="text-[11px]">首次打不开</span>
-                </button>
+            <!-- 主视觉产品预览图占位区（后续可替换为 <img src="assets/hero-preview.png">） -->
+            <div class="w-full sdv-quiet-card p-2 sm:p-3">
+                <div class="w-full aspect-[16/10] rounded-lg border-2 border-dashed border-[#8f5024]/45 bg-[#fdf5e6]/70 flex flex-col items-center justify-center gap-2 text-[#733c19]/70 p-6">
+                    <span class="text-3xl select-none">🖼️</span>
+                    <p data-i18n="media_hero_placeholder" class="text-xs sm:text-sm font-bold">主视觉界面截图 / 演示动图占位区</p>
+                    <span class="text-[11px] font-mono opacity-75">assets/hero-preview.png (建议 16:10)</span>
+                </div>
             </div>
         </section>
 
-        <!-- =================== 2. 下置低调内敛文字描述区 =================== -->
-        <section class="w-full space-y-5">
-            
-            <!-- 沉稳低调的设计格言 -->
-            <p data-i18n="desc_quote" class="text-xs sm:text-sm font-medium text-[#733c19] italic max-w-lg mx-auto leading-relaxed px-4">
-                "像秋日清晨般宁静而敏捷，做 Mac 上最称手的原生文件伴侣。"
-            </p>
+        <!-- =================== 2. 核心功能图文展示区（参考 Input Source Pro 三大亮点） =================== -->
+        <section class="w-full space-y-12 text-left">
 
-            <!-- 4 大核心特性简述卡组 (低调沉稳、无跑分喧扰) -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-left w-full">
-                
-                <div class="sdv-quiet-card p-3.5 flex items-start gap-3">
-                    <span class="text-xl select-none mt-0.5">🌾</span>
-                    <div>
-                        <h3 data-i18n="feat_native_title" class="text-xs font-black text-[#54270f] mb-0.5">纯粹原生</h3>
-                        <p data-i18n="feat_native_desc" class="text-[11px] text-[#733c19]/85 leading-relaxed font-medium">原生访达的操作记忆，不露痕迹地融入你的 Mac。</p>
+            <!-- 亮点 1：多窗格自由分栏与跨窗拖拽 -->
+            <div class="sdv-quiet-card p-5 sm:p-7 grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
+                <div class="md:col-span-5 space-y-2.5">
+                    <span class="inline-block px-2.5 py-0.5 rounded-full bg-[#ecd2af] border border-[#8f5024]/50 text-[11px] font-bold text-[#54270f]" data-i18n="showcase1_badge">多窗格协作</span>
+                    <h2 data-i18n="showcase1_title" class="text-xl sm:text-2xl font-black text-[#54270f] leading-snug">一窗多格，拖拽归档行云流水</h2>
+                    <p data-i18n="showcase1_desc" class="text-xs sm:text-sm text-[#733c19]/90 leading-relaxed font-medium">
+                        支持左右双栏、上下两行、四宫格等多种布局预设一键切换。告别来回切换访达窗口的繁琐，文件跨目录对比、拖拽、拷贝一气呵成。
+                    </p>
+                </div>
+                <div class="md:col-span-7">
+                    <div class="w-full aspect-[16/10] rounded-lg border-2 border-dashed border-[#8f5024]/45 bg-[#fdf5e6]/70 flex flex-col items-center justify-center gap-1.5 text-[#733c19]/70 p-4 text-center">
+                        <span class="text-2xl select-none">🗂️</span>
+                        <p data-i18n="media_showcase1_placeholder" class="text-xs font-bold">多窗格分栏与拖拽演示 GIF / 截图占位</p>
+                        <span class="text-[10px] font-mono opacity-75">assets/demo-multipane.gif</span>
                     </div>
                 </div>
+            </div>
 
-                <div class="sdv-quiet-card p-3.5 flex items-start gap-3">
-                    <span class="text-xl select-none mt-0.5">⚡️</span>
-                    <div>
-                        <h3 data-i18n="feat_fast_title" class="text-xs font-black text-[#54270f] mb-0.5">瞬时响应</h3>
-                        <p data-i18n="feat_fast_desc" class="text-[11px] text-[#733c19]/85 leading-relaxed font-medium">毫秒级冷启动与轻量常驻内存，操作行云流水无卡顿。</p>
+            <!-- 亮点 2：三视图切换、即时预览与实时缩放 -->
+            <div class="sdv-quiet-card p-5 sm:p-7 grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
+                <div class="md:col-span-7 order-2 md:order-1">
+                    <div class="w-full aspect-[16/10] rounded-lg border-2 border-dashed border-[#8f5024]/45 bg-[#fdf5e6]/70 flex flex-col items-center justify-center gap-1.5 text-[#733c19]/70 p-4 text-center">
+                        <span class="text-2xl select-none">👀</span>
+                        <p data-i18n="media_showcase2_placeholder" class="text-xs font-bold">三视图切换与右侧预览面板演示占位</p>
+                        <span class="text-[10px] font-mono opacity-75">assets/demo-views.gif</span>
                     </div>
                 </div>
+                <div class="md:col-span-5 order-1 md:order-2 space-y-2.5">
+                    <span class="inline-block px-2.5 py-0.5 rounded-full bg-[#ecd2af] border border-[#8f5024]/50 text-[11px] font-bold text-[#54270f]" data-i18n="showcase2_badge">视图与预览</span>
+                    <h2 data-i18n="showcase2_title" class="text-xl sm:text-2xl font-black text-[#54270f] leading-snug">三视图随心切换，所见即所得</h2>
+                    <p data-i18n="showcase2_desc" class="text-xs sm:text-sm text-[#733c19]/90 leading-relaxed font-medium">
+                        完整还原访达列表、图标与经典分栏视图，搭配右下角实时尺寸滑块（支持键盘方向键微调）与右侧高清预览面板，图片、音视频及元信息一目了然。
+                    </p>
+                </div>
+            </div>
 
-                <div class="sdv-quiet-card p-3.5 flex items-start gap-3">
-                    <span class="text-xl select-none mt-0.5">🛡️</span>
-                    <div>
-                        <h3 data-i18n="feat_privacy_title" class="text-xs font-black text-[#54270f] mb-0.5">本地私密</h3>
-                        <p data-i18n="feat_privacy_desc" class="text-[11px] text-[#733c19]/85 leading-relaxed font-medium">零联网上传与遥测分析，完全掌控属于你自己的文件与隐私。</p>
+            <!-- 亮点 3：彩色标签、极速搜索与远程挂载 -->
+            <div class="sdv-quiet-card p-5 sm:p-7 grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
+                <div class="md:col-span-5 space-y-2.5">
+                    <span class="inline-block px-2.5 py-0.5 rounded-full bg-[#ecd2af] border border-[#8f5024]/50 text-[11px] font-bold text-[#54270f]" data-i18n="showcase3_badge">高效工作流</span>
+                    <h2 data-i18n="showcase3_title" class="text-xl sm:text-2xl font-black text-[#54270f] leading-snug">彩色标签、瞬时搜索与远程直连</h2>
+                    <p data-i18n="showcase3_desc" class="text-xs sm:text-sm text-[#733c19]/90 leading-relaxed font-medium">
+                        右键单点即可标记与取消彩色标签，侧边栏一键按标签聚合；内置毫秒级本地文件检索，并支持 ⌘K 直连 SMB / FTP / WebDAV / SFTP 服务器。
+                    </p>
+                </div>
+                <div class="md:col-span-7">
+                    <div class="w-full aspect-[16/10] rounded-lg border-2 border-dashed border-[#8f5024]/45 bg-[#fdf5e6]/70 flex flex-col items-center justify-center gap-1.5 text-[#733c19]/70 p-4 text-center">
+                        <span class="text-2xl select-none">🏷️</span>
+                        <p data-i18n="media_showcase3_placeholder" class="text-xs font-bold">标签标记、搜索与服务器连接演示占位</p>
+                        <span class="text-[10px] font-mono opacity-75">assets/demo-workflow.gif</span>
                     </div>
                 </div>
+            </div>
 
-                <div class="sdv-quiet-card p-3.5 flex items-start gap-3">
-                    <span class="text-xl select-none mt-0.5">🗂️</span>
-                    <div>
-                        <h3 data-i18n="feat_panes_title" class="text-xs font-black text-[#54270f] mb-0.5">多窗协作</h3>
-                        <p data-i18n="feat_panes_desc" class="text-[11px] text-[#733c19]/85 leading-relaxed font-medium">灵活多窗格与访达经典分栏，文件拖拽与归档游刃有余。</p>
-                    </div>
+        </section>
+
+        <!-- =================== 3. 功能网格区（6 宫格，参考 Input Source Pro「功能」区块） =================== -->
+        <section class="w-full space-y-6">
+            <h2 data-i18n="features_heading" class="text-2xl sm:text-3xl font-black sdv-title-text">功能</h2>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 text-left w-full">
+
+                <div class="sdv-quiet-card p-4 flex flex-col gap-2">
+                    <span class="text-2xl select-none">⚡️</span>
+                    <h3 data-i18n="feat_native_title" class="text-sm font-black text-[#54270f]">纯粹原生与瞬时响应</h3>
+                    <p data-i18n="feat_native_desc" class="text-xs text-[#733c19]/85 leading-relaxed font-medium">纯 Swift + AppKit 打造，无 Electron 内存包袱，冷启动与目录切换丝滑流畅。</p>
+                </div>
+
+                <div class="sdv-quiet-card p-4 flex flex-col gap-2">
+                    <span class="text-2xl select-none">📄</span>
+                    <h3 data-i18n="feat_newfile_title" class="text-sm font-black text-[#54270f]">右键新建文件与菜单定制</h3>
+                    <p data-i18n="feat_newfile_desc" class="text-xs text-[#733c19]/85 leading-relaxed font-medium">内置并支持自定义新建文件模板（TXT / Markdown / 代码等），右键菜单项自由编排。</p>
+                </div>
+
+                <div class="sdv-quiet-card p-4 flex flex-col gap-2">
+                    <span class="text-2xl select-none">🎨</span>
+                    <h3 data-i18n="feat_tags_title" class="text-sm font-black text-[#54270f]">彩色标签管理</h3>
+                    <p data-i18n="feat_tags_desc" class="text-xs text-[#733c19]/85 leading-relaxed font-medium">右键一行选色标记，支持自定义新增与重命名标签，文件分类一目了然。</p>
+                </div>
+
+                <div class="sdv-quiet-card p-4 flex flex-col gap-2">
+                    <span class="text-2xl select-none">⌨️</span>
+                    <h3 data-i18n="feat_shortcuts_title" class="text-sm font-black text-[#54270f]">全局与自定义快捷键</h3>
+                    <p data-i18n="feat_shortcuts_desc" class="text-xs text-[#733c19]/85 leading-relaxed font-medium">继承访达操作习惯的同时支持全套快捷键自定义，配合终端联动彻底解放双手。</p>
+                </div>
+
+                <div class="sdv-quiet-card p-4 flex flex-col gap-2">
+                    <span class="text-2xl select-none">🛡️</span>
+                    <h3 data-i18n="feat_privacy_title" class="text-sm font-black text-[#54270f]">本地私密零遥测</h3>
+                    <p data-i18n="feat_privacy_desc" class="text-xs text-[#733c19]/85 leading-relaxed font-medium">零联网上传与遥测追踪，所有文件操作与标签索引均在本地完成，隐私完全由你掌控。</p>
+                </div>
+
+                <div class="sdv-quiet-card p-4 flex flex-col gap-2">
+                    <span class="text-2xl select-none">✨</span>
+                    <h3 data-i18n="feat_more_title" class="text-sm font-black text-[#54270f]">还有更多细节</h3>
+                    <p data-i18n="feat_more_desc" class="text-xs text-[#733c19]/85 leading-relaxed font-medium">支持多语言切换、深浅外观自适应、应用内一键在线更新，持续打磨日常使用体验。</p>
                 </div>
 
             </div>
+        </section>
 
+        <!-- =================== 4. 开发者的话（参考 Input Source Pro「你好！👋」） =================== -->
+        <section class="w-full max-w-2xl">
+            <div class="sdv-quiet-card p-6 sm:p-8 text-left space-y-3">
+                <h2 data-i18n="dev_hi" class="text-lg font-black text-[#54270f]">你好！👋</h2>
+                <p data-i18n="dev_content" class="text-xs sm:text-sm text-[#733c19]/90 leading-relaxed font-medium">
+                    “像秋日清晨般宁静而敏捷，做 Mac 上最称手的原生文件伴侣。”在日常整理大量文件时，原生访达的多窗口切换与跨目录操作常常让人分心。于是我们用纯原生 Swift 写了 Maple，希望它轻快、克制又足够顺手。如果 Maple 帮到了你，欢迎分享给身边的 Mac 朋友 ❤️
+                </p>
+                <p class="text-xs font-black text-[#54270f] pt-1">— Maple</p>
+            </div>
         </section>
 
     </main>
@@ -255,201 +330,170 @@
         </a>
     </footer>
 
-    <!-- =================== 首次打开修复流程与工具弹窗 (默认隐藏，保持主页 100% 纯净) =================== -->
-    <div id="help-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-[#2b1305]/45 backdrop-blur-[2px]" onclick="if(event.target===this) closeHelpModal()">
-        <div class="w-full max-w-lg rounded-xl bg-[#fef8ed] border-2 border-[#733c19] shadow-[0_6px_0_#4d240c] p-5 text-left text-[#431f0a] relative space-y-3.5">
-            <!-- 顶部标题与关闭按钮 -->
-            <div class="flex items-center justify-between border-b border-[#733c19]/20 pb-2.5">
-                <div class="flex items-center gap-2">
-                    <span class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-[#c2531a] text-[#fff9f0] text-xs font-black">!</span>
-                    <h2 data-i18n="modal_title" class="text-sm font-black text-[#54270f]">首次打开提示「身份不明」或「已损坏」解决流程</h2>
-                </div>
-                <button onclick="closeHelpModal()" class="w-6 h-6 rounded-md bg-[#ecd2af] hover:bg-[#dfc199] border border-[#733c19] text-xs font-black text-[#431f0a] flex items-center justify-center transition">✕</button>
-            </div>
-
-            <p data-i18n="modal_intro" class="text-[11.5px] text-[#733c19] leading-relaxed font-medium">
-                由于 Maple 是免费开源应用，暂未购买 Apple 付费公证证书，macOS 首次打开时可能会触发安全拦截。按以下任一方式即可解决：
-            </p>
-
-            <!-- 流程一：DMG 图形化两步法 + 修复工具 -->
-            <div class="p-3 rounded-lg bg-[#f6e6cc]/75 border border-[#8f5024]/35 space-y-2">
-                <div class="flex items-center justify-between gap-2">
-                    <span data-i18n="modal_s1_title" class="text-xs font-black text-[#54270f]">方式一：按顺序点击通过（内置修复工具）</span>
-                    <a href="首次打开修复.command" download="首次打开修复.command" class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#c2531a] hover:bg-[#d76122] text-[#fff9f0] border border-[#54220b] shadow-[0_2px_0_#3a1506] text-[11px] font-bold transition">
-                        <span>⬇️</span>
-                        <span data-i18n="modal_dl_tool">下载修复工具</span>
-                    </a>
-                </div>
-                <div class="text-[11.5px] text-[#5e2d10] leading-relaxed space-y-1">
-                    <p data-i18n="modal_s1_p1">1. <b>打开 DMG</b>：若双击 .dmg 被拦截，请在「下载」中<b>右键（或按住 Control）点击 .dmg → 选择「打开」</b>；</p>
-                    <p data-i18n="modal_s1_p2">2. <b>拖入安装</b>：将左侧 Maple 拖入右侧 Applications 文件夹；</p>
-                    <p data-i18n="modal_s1_p3">3. <b>一键修复</b>：<b>右键点击 DMG 底部的「首次打开修复」→ 选择「打开」</b>，即可自动配置权限并启动 Maple！</p>
-                </div>
-            </div>
-
-            <!-- 流程二：一行命令全自动免拦截安装 -->
-            <div class="p-3 rounded-lg bg-[#f6e6cc]/75 border border-[#8f5024]/35 space-y-1.5">
-                <div data-i18n="modal_s2_title" class="text-xs font-black text-[#54270f]">方式二：终端一键免拦截安装（全程 0 弹窗 · 最省心）</div>
-                <p data-i18n="modal_s2_desc" class="text-[11px] text-[#683315]">打开系统自带的「终端 (Terminal)」，复制以下命令回车，自动下载安装并放行：</p>
-                <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#2b180c] text-[#fce8c8] font-mono text-[11px]">
-                    <div class="truncate"><span class="text-[#e59849] select-none">$ </span><span id="modal-curl-cmd">curl -fsSL https://liceal.github.io/maple/install.sh | bash</span></div>
-                    <button onclick="copyCmd('modal-curl-cmd', 'copy-modal-curl')" class="shrink-0 px-2 py-0.5 rounded bg-[#ecd2af] hover:bg-[#f7dfbe] text-[#431f0a] font-sans font-bold text-[10.5px] transition">
-                        <span id="copy-modal-curl" data-i18n="copy_btn">复制</span>
-                    </button>
-                </div>
-                <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#2b180c] text-[#fce8c8] font-mono text-[11px]">
-                    <div class="truncate"><span class="text-[#e59849] select-none">$ </span><span id="modal-brew-cmd">brew install liceal/tap/maple</span></div>
-                    <button onclick="copyCmd('modal-brew-cmd', 'copy-modal-brew')" class="shrink-0 px-2 py-0.5 rounded bg-[#ecd2af] hover:bg-[#f7dfbe] text-[#431f0a] font-sans font-bold text-[10.5px] transition">
-                        <span id="copy-modal-brew" data-i18n="copy_btn">复制</span>
-                    </button>
-                </div>
-            </div>
-
-            <!-- 流程三：已拖入应用程序，一行命令单独解除拦截 -->
-            <div class="p-3 rounded-lg bg-[#f6e6cc]/75 border border-[#8f5024]/35 space-y-1.5">
-                <div data-i18n="modal_s3_title" class="text-xs font-black text-[#54270f]">方式三：已安装但提示「已损坏」？一行命令放行</div>
-                <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#2b180c] text-[#fce8c8] font-mono text-[11px]">
-                    <div class="truncate"><span class="text-[#e59849] select-none">$ </span><span id="modal-xattr-cmd">xattr -cr /Applications/Maple.app</span></div>
-                    <button onclick="copyCmd('modal-xattr-cmd', 'copy-modal-xattr')" class="shrink-0 px-2 py-0.5 rounded bg-[#ecd2af] hover:bg-[#f7dfbe] text-[#431f0a] font-sans font-bold text-[10.5px] transition">
-                        <span id="copy-modal-xattr" data-i18n="copy_btn">复制</span>
-                    </button>
-                </div>
-            </div>
-        </div>
-    </div>
-
     <!-- 多语言字典与动态切换系统 -->
     <script>
         const i18n = {
             'zh-CN': {
                 title: 'Maple - macOS 多窗格文件管理器',
-                subtitle: 'macOS 多窗格文件管理器',
+                hero_tagline: '为 macOS 打造的极速、原生多窗格文件管理器，让每一次整理都游刃有余。',
+                hero_meta: '免费开源 · 支持 macOS 13+ · 原生 Swift + AppKit',
                 btn_m: 'macOS (Apple Silicon / arm64)',
                 btn_m_sub: 'M系列芯片 · 64 位 ARM',
                 btn_intel: 'macOS (Intel / x86_64)',
                 btn_intel_sub: 'Intel 处理器 · 64 位 x86',
                 copy_btn: '复制',
                 copied: '已复制!',
-                help_btn_label: '首次打不开',
-                help_btn_tip: '首次打开提示身份不明或已损坏？点击查看解决流程与工具',
-                modal_title: '首次打开提示「身份不明」或「已损坏」解决流程',
-                modal_intro: '由于 Maple 是免费开源应用，暂未购买 Apple 付费公证证书，macOS 首次打开时可能会触发安全拦截。按以下任一方式即可解决：',
-                modal_s1_title: '方式一：按顺序点击通过（内置修复工具）',
-                modal_dl_tool: '下载修复工具',
-                modal_s1_p1: '1. 打开 DMG：若双击 .dmg 被拦截，请在「下载」中右键（或按住 Control）点击 .dmg → 选择「打开」；',
-                modal_s1_p2: '2. 拖入安装：将左侧 Maple 拖入右侧 Applications 文件夹；',
-                modal_s1_p3: '3. 一键修复：右键点击 DMG 底部的「首次打开修复」→ 选择「打开」，即可自动配置权限并启动 Maple！',
-                modal_s2_title: '方式二：终端一键免拦截安装（全程 0 弹窗 · 最省心）',
-                modal_s2_desc: '打开系统自带的「终端 (Terminal)」，复制以下命令回车，自动下载安装并放行：',
-                modal_s3_title: '方式三：已安装但提示「已损坏」？一行命令放行',
-                desc_quote: '“像秋日清晨般宁静而敏捷，做 Mac 上最称手的原生文件伴侣。”',
-                feat_native_title: '纯粹原生',
-                feat_native_desc: '原生访达的操作记忆，不露痕迹地融入你的 Mac。',
-                feat_fast_title: '瞬时响应',
-                feat_fast_desc: '毫秒级冷启动与轻量常驻内存，操作行云流水无卡顿。',
-                feat_privacy_title: '本地私密',
-                feat_privacy_desc: '零联网上传与遥测分析，完全掌控属于你自己的文件与隐私。',
-                feat_panes_title: '多窗协作',
-                feat_panes_desc: '灵活多窗格与访达经典分栏，文件拖拽与归档游刃有余。',
+                media_hero_placeholder: '主视觉界面截图 / 演示动图占位区',
+                showcase1_badge: '多窗格协作',
+                showcase1_title: '一窗多格，拖拽归档行云流水',
+                showcase1_desc: '支持左右双栏、上下两行、四宫格等多种布局预设一键切换。告别来回切换访达窗口的繁琐，文件跨目录对比、拖拽、拷贝一气呵成。',
+                media_showcase1_placeholder: '多窗格分栏与拖拽演示 GIF / 截图占位',
+                showcase2_badge: '视图与预览',
+                showcase2_title: '三视图随心切换，所见即所得',
+                showcase2_desc: '完整还原访达列表、图标与经典分栏视图，搭配右下角实时尺寸滑块（支持键盘方向键微调）与右侧高清预览面板，图片、音视频及元信息一目了然。',
+                media_showcase2_placeholder: '三视图切换与右侧预览面板演示占位',
+                showcase3_badge: '高效工作流',
+                showcase3_title: '彩色标签、瞬时搜索与远程直连',
+                showcase3_desc: '右键单点即可标记与取消彩色标签，侧边栏一键按标签聚合；内置毫秒级本地文件检索，并支持 ⌘K 直连 SMB / FTP / WebDAV / SFTP 服务器。',
+                media_showcase3_placeholder: '标签标记、搜索与服务器连接演示占位',
+                features_heading: '功能',
+                feat_native_title: '纯粹原生与瞬时响应',
+                feat_native_desc: '纯 Swift + AppKit 打造，无 Electron 内存包袱，冷启动与目录切换丝滑流畅。',
+                feat_newfile_title: '右键新建文件与菜单定制',
+                feat_newfile_desc: '内置并支持自定义新建文件模板（TXT / Markdown / 代码等），右键菜单项自由编排。',
+                feat_tags_title: '彩色标签管理',
+                feat_tags_desc: '右键一行选色标记，支持自定义新增与重命名标签，文件分类一目了然。',
+                feat_shortcuts_title: '全局与自定义快捷键',
+                feat_shortcuts_desc: '继承访达操作习惯的同时支持全套快捷键自定义，配合终端联动彻底解放双手。',
+                feat_privacy_title: '本地私密零遥测',
+                feat_privacy_desc: '零联网上传与遥测追踪，所有文件操作与标签索引均在本地完成，隐私完全由你掌控。',
+                feat_more_title: '还有更多细节',
+                feat_more_desc: '支持多语言切换、深浅外观自适应、应用内一键在线更新，持续打磨日常使用体验。',
+                dev_hi: '你好！👋',
+                dev_content: '“像秋日清晨般宁静而敏捷，做 Mac 上最称手的原生文件伴侣。”在日常整理大量文件时，原生访达的多窗口切换与跨目录操作常常让人分心。于是我们用纯原生 Swift 写了 Maple，希望它轻快、克制又足够顺手。如果 Maple 帮到了你，欢迎分享给身边的 Mac 朋友 ❤️',
                 folder_tip: '点击重播落叶直接滑入文件夹',
                 footer: '🍁 Maple Contributors · 2026 · MIT License'
             },
             'en': {
                 title: 'Maple - macOS Multi-Pane File Manager',
-                subtitle: 'macOS Multi-Pane File Manager',
+                hero_tagline: 'A fast, native multi-pane file manager crafted for macOS — keep every file workflow effortless.',
+                hero_meta: 'Free & Open Source · macOS 13+ · Native Swift + AppKit',
                 btn_m: 'macOS (Apple Silicon / arm64)',
                 btn_m_sub: 'Apple Silicon (M Series) · 64-bit ARM',
                 btn_intel: 'macOS (Intel / x86_64)',
                 btn_intel_sub: 'Intel Processor · 64-bit x86',
                 copy_btn: 'Copy',
                 copied: 'Copied!',
-                help_btn_label: "Can't Open?",
-                help_btn_tip: 'macOS says Unidentified Developer or Damaged? Click for fix guide & tool',
-                modal_title: 'How to Open When Blocked by macOS Gatekeeper',
-                modal_intro: 'Because Maple is free & open-source without a paid Apple notarization certificate, macOS may block its first launch. Follow any method below:',
-                modal_s1_title: 'Method 1: Step-by-Step Click Fix (Built-in Tool)',
-                modal_dl_tool: 'Download Fix Tool',
-                modal_s1_p1: '1. Open DMG: If double-clicking .dmg is blocked, right-click (or Control-click) the .dmg file and choose "Open";',
-                modal_s1_p2: '2. Install: Drag Maple into the Applications folder;',
-                modal_s1_p3: '3. One-Click Fix: Right-click "首次打开修复" at the bottom of the DMG and choose "Open" to unlock and launch Maple!',
-                modal_s2_title: 'Method 2: One-Line Terminal Auto-Install (Zero Popups)',
-                modal_s2_desc: 'Open Terminal, paste the command below and press Return to auto-download, install and unlock:',
-                modal_s3_title: 'Method 3: Already Installed? One-Line Terminal Unlock',
-                desc_quote: '“Quiet and nimble as an autumn morning. A native file companion crafted for Mac.”',
-                feat_native_title: 'Pure Native',
-                feat_native_desc: 'Familiar Finder muscle memory, seamlessly woven into your Mac.',
-                feat_fast_title: 'Instant & Fluid',
-                feat_fast_desc: 'Sub-second cold start with minimal memory footprint.',
-                feat_privacy_title: 'Local & Private',
-                feat_privacy_desc: 'Zero telemetry, zero network tracking. Your data stays yours.',
-                feat_panes_title: 'Multi-Pane Flow',
-                feat_panes_desc: 'Flexible split views and column browsing for effortless file management.',
+                media_hero_placeholder: 'Hero App Screenshot / Demo GIF Placeholder',
+                showcase1_badge: 'Multi-Pane Flow',
+                showcase1_title: 'Multiple Panes, Effortless Drag & Drop',
+                showcase1_desc: 'Switch between dual-column, dual-row, and quad-grid layouts in one click. Compare folders side by side and move or copy files without juggling windows.',
+                media_showcase1_placeholder: 'Multi-Pane Layout & Drag-and-Drop GIF / Screenshot Placeholder',
+                showcase2_badge: 'Views & Preview',
+                showcase2_title: 'Three Classic Views with Live Preview',
+                showcase2_desc: 'List, Icon, and Column views that feel right at home on macOS, paired with a live size slider (keyboard-adjustable) and an instant metadata & media preview pane.',
+                media_showcase2_placeholder: 'View Modes & Preview Pane GIF / Screenshot Placeholder',
+                showcase3_badge: 'Power Workflow',
+                showcase3_title: 'Color Tags, Instant Search & Remote Servers',
+                showcase3_desc: 'Toggle color tags from the right-click bar and filter from the sidebar; search local files in milliseconds, and mount SMB / FTP / WebDAV / SFTP servers via ⌘K.',
+                media_showcase3_placeholder: 'Color Tags, Search & Server Connect Placeholder',
+                features_heading: 'Features',
+                feat_native_title: 'Pure Native & Instant',
+                feat_native_desc: 'Built with Swift + AppKit with zero Electron overhead — instant launch and fluid scrolling.',
+                feat_newfile_title: 'New File Templates & Custom Menu',
+                feat_newfile_desc: 'Create TXT, Markdown, or custom file templates right from the context menu, tailored to your workflow.',
+                feat_tags_title: 'Color Tag Management',
+                feat_tags_desc: 'Inline color picker in the context menu with custom tag names and instant sidebar filtering.',
+                feat_shortcuts_title: 'Custom Shortcuts & Terminal',
+                feat_shortcuts_desc: 'Familiar Finder shortcuts plus customizable bindings and one-click terminal integration.',
+                feat_privacy_title: 'Local & Zero Telemetry',
+                feat_privacy_desc: 'No tracking, no cloud uploads. Every operation and tag stays strictly on your Mac.',
+                feat_more_title: 'And Much More',
+                feat_more_desc: 'Multi-language UI, adaptive light/dark themes, and seamless in-app online updates.',
+                dev_hi: 'Hi there! 👋',
+                dev_content: '“Quiet and nimble as an autumn morning.” Managing files across folders in Finder often meant juggling too many windows. We built Maple in pure Swift to be lightweight, calm, and deeply practical. If Maple helps your daily workflow, sharing it with a friend means the world ❤️',
                 folder_tip: 'Click to replay falling maple leaf',
                 footer: '🍁 Maple Contributors · 2026 · MIT License'
             },
             'zh-TW': {
                 title: 'Maple - macOS 多視窗檔案管理器',
-                subtitle: 'macOS 多視窗檔案管理器',
+                hero_tagline: '為 macOS 打造的極速、原生多視窗檔案管理器，讓每一次整理都遊刃有餘。',
+                hero_meta: '免費開源 · 支援 macOS 13+ · 原生 Swift + AppKit',
                 btn_m: 'macOS (Apple Silicon / arm64)',
                 btn_m_sub: 'M系列晶片 · 64 位元 ARM',
                 btn_intel: 'macOS (Intel / x86_64)',
                 btn_intel_sub: 'Intel 處理器 · 64 位元 x86',
                 copy_btn: '複製',
                 copied: '已複製!',
-                help_btn_label: '首次打不開',
-                help_btn_tip: '首次打開提示身份不明或已損壞？點擊查看解決流程與工具',
-                modal_title: '首次打開提示「身份不明」或「已損壞」解決流程',
-                modal_intro: '由於 Maple 是免費開源應用，暫未購買 Apple 付費公證憑證，macOS 首次打開時可能會觸發安全攔截。按以下任一方式即可解決：',
-                modal_s1_title: '方式一：按順序點擊通過（內建修復工具）',
-                modal_dl_tool: '下載修復工具',
-                modal_s1_p1: '1. 打開 DMG：若雙擊 .dmg 被攔截，請在「下載項目」中右鍵（或按住 Control）點擊 .dmg → 選擇「打開」；',
-                modal_s1_p2: '2. 拖入安裝：將左側 Maple 拖入右側 Applications 資料夾；',
-                modal_s1_p3: '3. 一鍵修復：右鍵點擊 DMG 底部的「首次打開修復」→ 選擇「打開」，即可自動配置權限並啟動 Maple！',
-                modal_s2_title: '方式二：終端機一鍵免攔截安裝（全程 0 彈窗 · 最省心）',
-                modal_s2_desc: '打開系統內建的「終端機 (Terminal)」，複製以下指令並按 Enter，自動下載安裝並放行：',
-                modal_s3_title: '方式三：已安裝但提示「已損壞」？一行指令放行',
-                desc_quote: '「如秋日晨曦般寧靜而敏捷，為 Mac 打造最稱手的原生檔案伴侶。」',
-                feat_native_title: '純粹原生',
-                feat_native_desc: '原生訪達的操作記憶，不露痕跡地融入你的 Mac。',
-                feat_fast_title: '瞬時響應',
-                feat_fast_desc: '毫秒級冷啟動與極低記憶體佔用，操作行雲流水。',
-                feat_privacy_title: '本機私密',
-                feat_privacy_desc: '零聯網上傳與遙測追蹤，恪守隱私，完全掌控檔案。',
-                feat_panes_title: '多視窗協同',
-                feat_panes_desc: '靈活分割視窗與分欄瀏覽，檔案拖放歸檔遊刃有餘。',
+                media_hero_placeholder: '主視覺介面截圖 / 演示動圖預留區',
+                showcase1_badge: '多視窗協同',
+                showcase1_title: '一窗多格，拖放歸檔行雲流水',
+                showcase1_desc: '支援左右雙欄、上下兩行、四宮格等多種佈局預設一鍵切換。告別來回切換訪達視窗的繁瑣，跨目錄對比、拖放、拷貝一氣呵成。',
+                media_showcase1_placeholder: '多視窗分欄與拖放演示 GIF / 截圖預留',
+                showcase2_badge: '檢視與預覽',
+                showcase2_title: '三種檢視隨心切換，所見即所得',
+                showcase2_desc: '完整還原訪達列表、圖示與經典分欄檢視，搭配右下角即時尺寸滑桿（支援鍵盤方向鍵微調）與右側高清預覽面板，媒體與中繼資料一目瞭然。',
+                media_showcase2_placeholder: '三種檢視切換與右側預覽面板演示預留',
+                showcase3_badge: '高效工作流',
+                showcase3_title: '彩色標籤、瞬時搜尋與遠端直連',
+                showcase3_desc: '右鍵單點即可標記與取消彩色標籤，側邊欄一鍵依標籤聚合；內建毫秒級本機檔案檢索，並支援 ⌘K 直連 SMB / FTP / WebDAV / SFTP 伺服器。',
+                media_showcase3_placeholder: '標籤標記、搜尋與伺服器連線演示預留',
+                features_heading: '功能',
+                feat_native_title: '純粹原生與瞬時響應',
+                feat_native_desc: '純 Swift + AppKit 打造，無 Electron 記憶體負擔，冷啟動與目錄切換絲滑流暢。',
+                feat_newfile_title: '右鍵新建檔案與選單訂製',
+                feat_newfile_desc: '內建並支援自訂新建檔案範本（TXT / Markdown / 程式碼等），右鍵選單自由編排。',
+                feat_tags_title: '彩色標籤管理',
+                feat_tags_desc: '右鍵一排選色標記，支援自訂新增與重新命名標籤，檔案分類一目瞭然。',
+                feat_shortcuts_title: '全域與自訂快速鍵',
+                feat_shortcuts_desc: '延續訪達操作習慣的同時支援全套快速鍵自訂，搭配終端機連動徹底解放雙手。',
+                feat_privacy_title: '本機私密零遙測',
+                feat_privacy_desc: '零聯網上傳與遙測追蹤，所有檔案操作與標籤索引均在本機完成，隱私完全由你掌控。',
+                feat_more_title: '還有更多細節',
+                feat_more_desc: '支援多語言切換、深淺外觀自適應、應用內一鍵線上更新，持續打磨日常使用體驗。',
+                dev_hi: '你好！👋',
+                dev_content: '「如秋日晨曦般寧靜而敏捷，為 Mac 打造最稱手的原生檔案伴侶。」在日常整理大量檔案時，原生訪達的多視窗切換常讓人分心。於是我們用純原生 Swift 寫了 Maple，希望它輕快、克制又足夠順手。如果 Maple 幫到了你，歡迎分享給身邊的 Mac 朋友 ❤️',
                 folder_tip: '點擊重播落葉直接滑入資料夾',
                 footer: '🍁 Maple Contributors · 2026 · MIT License'
             },
             'ja': {
                 title: 'Maple - macOS マルチペイン・ファイルマネージャー',
-                subtitle: 'macOS マルチペイン・ファイルマネージャー',
+                hero_tagline: 'macOS のために作られた高速・ネイティブなマルチペイン・ファイルマネージャー。',
+                hero_meta: '無料・オープンソース · macOS 13+ 対応 · Swift + AppKit',
                 btn_m: 'macOS (Apple Silicon / arm64)',
                 btn_m_sub: 'Apple Silicon (Mシリーズ) · 64ビット ARM',
                 btn_intel: 'macOS (Intel / x86_64)',
                 btn_intel_sub: 'Intel プロセッサ · 64ビット x86',
                 copy_btn: 'コピー',
                 copied: 'コピー完了!',
-                help_btn_label: '開けない場合',
-                help_btn_tip: '初回起動時にブロックされる場合の解決手順とツール',
-                modal_title: '初回起動時に「開発元が未確認」「壊れている」と表示される場合',
-                modal_intro: 'Maple は無料のオープンソースアプリであり、有料の Apple 公証証明書を使用していないため、初回起動時に保護機能が働く場合があります。以下の方法で解決できます：',
-                modal_s1_title: '方法1：順番にクリックして許可（修復ツール内蔵）',
-                modal_dl_tool: '修復ツールを入手',
-                modal_s1_p1: '1. DMGを開く：.dmg を右クリック（または Control+クリック）して「開く」を選択します。',
-                modal_s1_p2: '2. インストール：Maple を Applications フォルダへドラッグします。',
-                modal_s1_p3: '3. ワンクリック修復：DMG下部の「首次打开修复」を右クリックして「開く」を選ぶと、自動的に制限が解除され起動します！',
-                modal_s2_title: '方法2：ターミナルで1行自動インストール（警告なし・推奨）',
-                modal_s2_desc: '「ターミナル (Terminal)」を開き、以下のコマンドを貼り付けて Enter を押します：',
-                modal_s3_title: '方法3：インストール済みで開けない場合の解除コマンド',
-                desc_quote: '「秋の朝のように静かで俊敏。Mac のための純国産ネイティブファイル管理。」',
-                feat_native_title: '純粋なネイティブ',
-                feat_native_desc: 'Finder の直感的な操作感を継承し、Mac に自然と溶け込む。',
-                feat_fast_title: '俊敏なレスポンス',
-                feat_fast_desc: 'ミリ秒単位のコールド起動と最小限のメモリ消費。',
-                feat_privacy_title: '完全ローカル・安心',
-                feat_privacy_desc: 'テレメトリや外部通信なし。データは完全にあなたのもの。',
-                feat_panes_title: 'マルチペイン作業',
-                feat_panes_desc: '柔軟な画面分割とカラム表示で、ファイルの整理が快適に。',
+                media_hero_placeholder: 'メイン画面スクリーンショット / デモGIF プレースホルダー',
+                showcase1_badge: 'マルチペイン',
+                showcase1_title: '1つのウィンドウで複数ペインを自在に',
+                showcase1_desc: '左右2分割、上下2分割、4グリッドなど多彩なレイアウトをワンクリックで切り替え。ウィンドウを行き来せずにドラッグ＆ドロップや比較が完結します。',
+                media_showcase1_placeholder: 'マルチペイン分割とドラッグ操作デモGIF プレースホルダー',
+                showcase2_badge: '表示とプレビュー',
+                showcase2_title: '3つの表示モードとリアルタイムプレビュー',
+                showcase2_desc: 'リスト・アイコン・カラム表示に完全対応。キーボード操作対応のサイズスライダーと右側の詳細プレビューパネルで、メディアやメタデータを即座に確認できます。',
+                media_showcase2_placeholder: '表示モード切替とプレビューパネルデモ プレースホルダー',
+                showcase3_badge: 'ワークフロー',
+                showcase3_title: 'カラータグ、高速検索、サーバー接続',
+                showcase3_desc: '右クリックメニューからカラータグをワンクリックで付与・解除し、サイドバーで絞り込み。高速なローカル検索と ⌘K での SMB / FTP / WebDAV / SFTP 接続も備えています。',
+                media_showcase3_placeholder: 'タグ・検索・サーバー接続デモ プレースホルダー',
+                features_heading: '機能',
+                feat_native_title: '純粋ネイティブ＆高速動作',
+                feat_native_desc: 'Swift + AppKit による純ネイティブ設計。メモリ消費を抑え、軽快に動作します。',
+                feat_newfile_title: '新規ファイル作成＆メニュー設定',
+                feat_newfile_desc: 'TXT や Markdown などのテンプレートから右クリックで新規作成。メニュー項目も自在に調整可能。',
+                feat_tags_title: 'カラータグ管理',
+                feat_tags_desc: 'カスタムタグの作成や名前変更に対応し、ファイルを色分けして直感的に整理できます。',
+                feat_shortcuts_title: 'ショートカット＆ターミナル連携',
+                feat_shortcuts_desc: 'Finder 準拠の操作感に加え、ショートカットのカスタマイズやターミナル連携にも対応。',
+                feat_privacy_title: '完全ローカル・プライバシー重視',
+                feat_privacy_desc: '外部通信やテレメトリは一切なし。すべてのデータはお使いの Mac 内に留まります。',
+                feat_more_title: 'その他にも多数',
+                feat_more_desc: '多言語UI、ライト/ダークモード自動追従、アプリ内オンラインアップデートに対応。',
+                dev_hi: 'こんにちは！👋',
+                dev_content: '「秋の朝のように静かで俊敏。」Finder で複数フォルダを整理するたびに行き来する手間を減らしたく、純ネイティブ Swift で Maple を開発しました。日々の作業が少しでも快適になれば嬉しいです。気に入ったらぜひお友達にもシェアしてください ❤️',
                 folder_tip: 'クリックで紅葉のアニメーションを再生',
                 footer: '🍁 Maple Contributors · 2026 · MIT License'
             }
@@ -687,24 +731,6 @@
                 })
                 .catch(() => {});
         }
-
-        function openHelpModal() {
-            const modal = document.getElementById('help-modal');
-            if (!modal) return;
-            modal.classList.remove('hidden');
-            modal.classList.add('flex');
-        }
-
-        function closeHelpModal() {
-            const modal = document.getElementById('help-modal');
-            if (!modal) return;
-            modal.classList.add('hidden');
-            modal.classList.remove('flex');
-        }
-
-        window.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape') closeHelpModal();
-        });
 
         function switchInstallTab(mode) {
             const cmdEl = document.getElementById('install-cmd');

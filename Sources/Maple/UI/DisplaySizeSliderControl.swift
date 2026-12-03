@@ -160,6 +160,15 @@ final class DisplaySizeSliderControl: NSView {
             slider.integerValue = val
             label.stringValue = "\(val)"
             slider.toolTip = "调节分栏列宽（160~360，支持点击后键盘 ← / → 调节）".localized
+
+        case .gallery:
+            slider.minValue = 44
+            slider.maxValue = 96
+            slider.stepSize = 4
+            let val = Int(AppSettings.galleryIconSize)
+            slider.integerValue = val
+            label.stringValue = "\(val)"
+            slider.toolTip = "调节画廊缩略图大小（44~96，支持点击后键盘 ← / → 调节）".localized
         }
     }
 

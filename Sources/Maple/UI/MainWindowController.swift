@@ -125,58 +125,71 @@ final class ToolbarNavView: NSView {
     @objc private func forwardTapped() { onForward?() }
 }
 
-/// 工具栏里的显示方式切换：列表 / 图标 / 分栏（三个方形按钮）。
-final class ToolbarViewModeView: NSView {
+/// 工具栏里的显示方式下拉切换按钮（与 macOS 访达一致：当前模式图标 + 下拉小箭头，点击弹出「为图标 / 为列表 / 为分栏 / 为画廊」勾选菜单）。
+/// 直接继承 `SquareToolbarButton` 并通过 `Theme.dropdownSymbol` 合成模板图，
+/// 与同行的新建文件夹、终端、搜索、更多按钮共享完全相同的 `NSButtonCell` 垂直基线、着墨色与悬停背景。
+final class ToolbarViewModeView: SquareToolbarButton {
 
     var onPick: ((ViewMode) -> Void)?
 
-    private let buttons: [(mode: ViewMode, button: SquareToolbarButton)] = [
-        (.list, ToolbarViewModeView.makeButton("list.bullet", "列表".localized)),
-        (.icons, ToolbarViewModeView.makeButton("square.grid.2x2", "图标".localized)),
-        (.columns, ToolbarViewModeView.makeButton("rectangle.split.3x1", "分栏".localized))
+    private var currentMode: ViewMode = .icons
+
+    /// 与访达下拉菜单保持完全一致的顺序与文案
+    private static let menuOrder: [(mode: ViewMode, label: String)] = [
+        (.icons, "为图标"),
+        (.list, "为列表"),
+        (.columns, "为分栏"),
+        (.gallery, "为画廊")
     ]
 
-    private static func makeButton(_ symbol: String, _ tooltip: String) -> SquareToolbarButton {
-        let button = SquareToolbarButton()
-        button.image = Theme.symbol(symbol, size: 15, weight: .regular)
-        button.toolTip = tooltip
-        return button
+    init() {
+        super.init(width: 44, height: SquareToolbarButton.side)
+        toolTip = "更改项目的显示方式".localized
+        setSelected(.icons)
     }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        let stack = NSStackView(views: buttons.map { $0.button })
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.orientation = .horizontal
-        stack.alignment = .centerY
-        stack.spacing = 2
-        addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.topAnchor.constraint(equalTo: topAnchor),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
-            stack.heightAnchor.constraint(equalToConstant: 28)
-        ])
-        for entry in buttons {
-            entry.button.target = self
-            entry.button.action = #selector(picked(_:))
-            entry.button.tag = ViewMode.allCases.firstIndex(of: entry.mode) ?? 0
-        }
+        buttonWidth = 44
+        toolTip = "更改项目的显示方式".localized
+        setSelected(.icons)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func setSelected(_ mode: ViewMode) {
-        for entry in buttons {
-            entry.button.isOn = (entry.mode == mode)
+    override func mouseDown(with event: NSEvent) {
+        let menu = NSMenu()
+        var selectedItem: NSMenuItem?
+        for entry in Self.menuOrder {
+            let item = NSMenuItem(title: entry.label.localized, action: #selector(picked(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = entry.mode.rawValue
+            if entry.mode == currentMode {
+                item.state = .on
+                selectedItem = item
+            } else {
+                item.state = .off
+            }
+            menu.addItem(item)
         }
+        isOn = true
+        // 与访达一致：菜单直接覆盖在按钮上方，并将当前已选中的菜单项精准对齐到按钮位置
+        // 注意：NSButton 默认 isFlipped == true（y=0 在顶部），因此 y=2 即按钮顶部内缩 2pt，刚好与 28pt 按钮垂直居中对齐
+        menu.popUp(positioning: selectedItem, at: NSPoint(x: -6, y: 2), in: self)
+        isOn = false
+        refreshHoverState()
     }
 
-    @objc private func picked(_ sender: NSButton) {
-        let index = sender.tag
-        guard ViewMode.allCases.indices.contains(index) else { return }
-        onPick?(ViewMode.allCases[index])
+    func setSelected(_ mode: ViewMode) {
+        currentMode = mode
+        image = Theme.dropdownSymbol(mode.symbolName, size: 15)
+    }
+
+    @objc private func picked(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let mode = ViewMode(rawValue: raw) else { return }
+        setSelected(mode)
+        onPick?(mode)
     }
 }
 
@@ -850,6 +863,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, QLPrevie
     @objc func listModeAction() { pane()?.viewMode = .list }
     @objc func iconModeAction() { pane()?.viewMode = .icons }
     @objc func columnModeAction() { pane()?.viewMode = .columns }
+    @objc func galleryModeAction() { pane()?.viewMode = .gallery }
 
     @objc func openSelectionInOtherPane() {
         guard let pane = pane() else { return }

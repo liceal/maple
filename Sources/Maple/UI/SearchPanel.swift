@@ -322,6 +322,8 @@ final class SearchPanelController: NSObject {
             case .columns:
                 AppSettings.browserColumnWidth = CGFloat(value)
                 self.columnView.applyColumnWidth(CGFloat(value))
+            case .gallery:
+                AppSettings.galleryIconSize = CGFloat(value)
             }
         }
         bottomBar.addSubview(sizeSlider)
@@ -634,6 +636,8 @@ final class SearchPanelController: NSObject {
             return iconView.selectedItems.first ?? fileItems.first
         case .columns:
             return columnView.selectedItem ?? fileItems.first
+        case .gallery:
+            return iconView.selectedItems.first ?? fileItems.first
         }
     }
 
@@ -965,6 +969,8 @@ final class SearchPanelController: NSObject {
             iconView.moveSelection(by: delta)
         case .columns:
             columnView.moveSelection(by: delta)
+        case .gallery:
+            iconView.moveSelection(by: delta)
         }
         syncSelectedPathLabel()
     }

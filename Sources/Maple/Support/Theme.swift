@@ -47,6 +47,82 @@ enum Theme {
         symbol("ellipsis", size: 15, weight: .semibold)
     }
 
+    /// 合成「主图标 + 右侧下拉小箭头」的模板图：保留主图标原始高度与 alignmentRect，
+    /// 放入 SquareToolbarButton 时与同排单图标按钮走完全相同的 NSButtonCell 垂直居中与着墨管线。
+    static func dropdownSymbol(_ name: String,
+                               size: CGFloat = 15,
+                               weight: NSFont.Weight = .regular) -> NSImage? {
+        guard let main = symbol(name, size: size, weight: weight) else { return nil }
+        guard let chevron = symbol("chevron.down", size: 8.5, weight: .semibold) else { return main }
+        let gap: CGFloat = 4
+        let mainSize = main.size
+        let chevronSize = chevron.size
+        let totalSize = NSSize(width: mainSize.width + gap + chevronSize.width,
+                               height: mainSize.height)
+        let align = main.alignmentRect
+        let combined = NSImage(size: totalSize, flipped: false) { _ in
+            main.draw(in: NSRect(origin: .zero, size: mainSize),
+                      from: .zero,
+                      operation: .sourceOver,
+                      fraction: 1)
+            let chevronY = align.origin.y + (align.size.height - chevronSize.height) / 2
+            chevron.draw(in: NSRect(x: mainSize.width + gap,
+                                    y: chevronY,
+                                    width: chevronSize.width,
+                                    height: chevronSize.height),
+                         from: .zero,
+                         operation: .sourceOver,
+                         fraction: 1)
+            return true
+        }
+        combined.isTemplate = true
+        combined.alignmentRect = NSRect(
+            x: align.origin.x,
+            y: align.origin.y,
+            width: totalSize.width - align.origin.x,
+            height: align.size.height
+        )
+        return combined
+    }
+
+    /// 合成「主图标 + 右侧下拉小箭头」的模板图，供 `SquareToolbarButton` 直接渲染。
+    /// 保留主图标原始高度与 `alignmentRect` 垂直基准，确保与同行其他工具栏按钮像素级水平对齐、颜色与失焦态完全一致。
+    static func dropdownSymbol(_ name: String,
+                               size: CGFloat = 15,
+                               weight: NSFont.Weight = .regular,
+                               spacing: CGFloat = 4) -> NSImage? {
+        guard let main = symbol(name, size: size, weight: weight) else { return nil }
+        guard let chevron = symbol("chevron.down", size: 8.5, weight: .semibold) else { return main }
+
+        let mainSize = main.size
+        let chevronSize = chevron.size
+        let totalSize = NSSize(width: mainSize.width + spacing + chevronSize.width,
+                               height: max(mainSize.height, chevronSize.height))
+        let mainAlign = main.alignmentRect
+        let chevronY = mainAlign.origin.y + (mainAlign.size.height - chevronSize.height) / 2
+
+        let combined = NSImage(size: totalSize, flipped: false) { _ in
+            main.draw(in: NSRect(origin: .zero, size: mainSize),
+                      from: .zero,
+                      operation: .sourceOver,
+                      fraction: 1.0)
+            chevron.draw(in: NSRect(x: mainSize.width + spacing,
+                                    y: chevronY,
+                                    width: chevronSize.width,
+                                    height: chevronSize.height),
+                         from: .zero,
+                         operation: .sourceOver,
+                         fraction: 1.0)
+            return true
+        }
+        combined.isTemplate = true
+        combined.alignmentRect = NSRect(x: mainAlign.origin.x,
+                                        y: mainAlign.origin.y,
+                                        width: totalSize.width - mainAlign.origin.x,
+                                        height: mainAlign.size.height)
+        return combined
+    }
+
     /// 缓存从 Bundle / Resources 加载的特殊目录彩色图标（含 24x24 @1x 与 48x48 @2x）及按尺寸缩放后的副本。
     private static var specialIconCache: [String: NSImage] = [:]
     private static var sizedIconCache: [String: NSImage] = [:]
@@ -488,16 +564,23 @@ enum InsetShadow {
 
 /// 工具栏里的方形紧凑按钮：图标居中、无边框、不带系统那种椭圆边距。
 /// 悬停 / 按下时给一层很浅的圆角底，让点击范围清楚。
-final class SquareToolbarButton: NSButton {
+class SquareToolbarButton: NSButton {
 
-    /// 按钮本身的边长（正方形）。
+    /// 按钮本身的默认边长（正方形）。
     static let side: CGFloat = 28
 
     private var widthConstraint: NSLayoutConstraint?
     private var heightConstraint: NSLayoutConstraint?
 
+    var buttonWidth: CGFloat = 28 {
+        didSet {
+            widthConstraint?.constant = buttonWidth
+        }
+    }
+
     var buttonSize: CGFloat = 28 {
         didSet {
+            buttonWidth = buttonSize
             widthConstraint?.constant = buttonSize
             heightConstraint?.constant = buttonSize
         }
@@ -545,7 +628,15 @@ final class SquareToolbarButton: NSButton {
 
     init(size: CGFloat = 28) {
         self.buttonSize = size
+        self.buttonWidth = size
         super.init(frame: NSRect(x: 0, y: 0, width: size, height: size))
+        commonInit()
+    }
+
+    init(width: CGFloat, height: CGFloat = 28) {
+        self.buttonSize = height
+        self.buttonWidth = width
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: height))
         commonInit()
     }
 
@@ -567,11 +658,21 @@ final class SquareToolbarButton: NSButton {
         imageScaling = .scaleProportionallyDown
         focusRingType = .none
         setButtonType(.momentaryChange)
-        let w = widthAnchor.constraint(equalToConstant: buttonSize)
+        let w = widthAnchor.constraint(equalToConstant: buttonWidth)
         let h = heightAnchor.constraint(equalToConstant: buttonSize)
         widthConstraint = w
         heightConstraint = h
         NSLayoutConstraint.activate([w, h])
+    }
+
+    /// 弹出菜单关闭后刷新悬停态（菜单跟踪期间可能漏掉 mouseExited）。
+    func refreshHoverState() {
+        guard let window else {
+            isHovered = false
+            return
+        }
+        let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        isHovered = bounds.contains(point)
     }
 
     override func updateTrackingAreas() {

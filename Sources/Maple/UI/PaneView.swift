@@ -120,6 +120,7 @@ final class PaneView: NSView, NSMenuDelegate {
         }
 
         iconView.isPaneActive = isFocused
+        galleryView.isPaneActive = isFocused
         let hideStatus = AppSettings.hideBottomStatusBar
         statusBar.isHidden = hideStatus
         statusBarHeightConstraint?.constant = hideStatus ? 0 : Theme.statusHeight
@@ -232,6 +233,7 @@ final class PaneView: NSView, NSMenuDelegate {
     private let emptyLabel = NSTextField(labelWithString: "文件夹为空".localized)
     private let listView = FileListView()
     private let iconView = FileIconView()
+    private let galleryView = FileGalleryView()
     private let columnView = ColumnBrowserView()
 
     // MARK: - 文件监视器与重命名态
@@ -261,6 +263,7 @@ final class PaneView: NSView, NSMenuDelegate {
         self.displayedLocation = startURL.standardizedFileURL
         super.init(frame: .zero)
         wantsLayer = true
+        registerForDraggedTypes(FileOperations.supportedDragTypes)
         buildHeader()
         buildContent()
         buildStatusBar()
@@ -395,10 +398,12 @@ final class PaneView: NSView, NSMenuDelegate {
 
         listView.translatesAutoresizingMaskIntoConstraints = false
         iconView.translatesAutoresizingMaskIntoConstraints = false
+        galleryView.translatesAutoresizingMaskIntoConstraints = false
         listAndIconContainer.addSubview(listView)
         listAndIconContainer.addSubview(iconView)
+        listAndIconContainer.addSubview(galleryView)
 
-        for view in [listView, iconView] {
+        for view in [listView, iconView, galleryView] {
             NSLayoutConstraint.activate([
                 view.topAnchor.constraint(equalTo: listAndIconContainer.topAnchor),
                 view.bottomAnchor.constraint(equalTo: listAndIconContainer.bottomAnchor),
@@ -520,6 +525,9 @@ final class PaneView: NSView, NSMenuDelegate {
             case .columns:
                 AppSettings.browserColumnWidth = CGFloat(value)
                 self.columnView.applyColumnWidth(CGFloat(value))
+            case .gallery:
+                AppSettings.galleryIconSize = CGFloat(value)
+                self.galleryView.applyThumbnailSize(CGFloat(value))
             }
         }
         statusBar.addSubview(sizeSlider)
@@ -614,6 +622,13 @@ final class PaneView: NSView, NSMenuDelegate {
         iconView.onSwipeForward = { [weak self] in self?.goForward() }
         iconView.onFileRenamed = { [weak self] oldURL, newURL in self?.handleFileRenamed(from: oldURL, to: newURL) }
 
+        galleryView.onOpen = { [weak self] item in self?.open(item) }
+        galleryView.onSelectionChange = { [weak self] _ in self?.selectionChanged() }
+        galleryView.onActivate = { [weak self] in self?.activate() }
+        galleryView.keyHandler = { [weak self] event in self?.handleKey(event) ?? false }
+        galleryView.menuProvider = { [weak self] item in self?.makeContextMenu(clickedItem: item) }
+        galleryView.onFileRenamed = { [weak self] oldURL, newURL in self?.handleFileRenamed(from: oldURL, to: newURL) }
+
         columnView.onOpen = { [weak self] item in self?.open(item) }
         columnView.onSelectionChange = { [weak self] _ in self?.selectionChanged() }
         columnView.onActivate = { [weak self] in self?.activate() }
@@ -632,6 +647,9 @@ final class PaneView: NSView, NSMenuDelegate {
             self?.handleDroppedFiles(urls, destinationDirectory: dest, isCopy: isCopy)
         }
         iconView.onDropFiles = { [weak self] urls, dest, isCopy in
+            self?.handleDroppedFiles(urls, destinationDirectory: dest, isCopy: isCopy)
+        }
+        galleryView.onDropFiles = { [weak self] urls, dest, isCopy in
             self?.handleDroppedFiles(urls, destinationDirectory: dest, isCopy: isCopy)
         }
         columnView.onDropFiles = { [weak self] urls, dest, isCopy in
@@ -1005,6 +1023,7 @@ final class PaneView: NSView, NSMenuDelegate {
         listView.ascending = ascending
         listView.currentFolderURL = currentURL
         iconView.currentFolderURL = currentURL
+        galleryView.currentFolderURL = currentURL
         sections = FileOrganizer.sections(items: items,
                                           sort: sortField,
                                           ascending: ascending,
@@ -1015,6 +1034,8 @@ final class PaneView: NSView, NSMenuDelegate {
             listView.update(sections: sections)
         case .icons:
             iconView.update(sections: sections)
+        case .gallery:
+            galleryView.update(sections: sections)
         case .columns:
             if isTagView || isCleared {
                 columnView.refreshWithCustomItems(items, sort: sortField, ascending: ascending)
@@ -1037,9 +1058,28 @@ final class PaneView: NSView, NSMenuDelegate {
         }
     }
 
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        let urls = FileOperations.readURLs(from: sender)
+        guard !urls.isEmpty else { return [] }
+        return FileOperations.dragOperation(for: sender, destination: currentURL)
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        draggingEntered(sender)
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let urls = FileOperations.readURLs(from: sender)
+        guard !urls.isEmpty else { return false }
+        let isCopy = FileOperations.shouldCopy(for: sender, destination: currentURL)
+        handleDroppedFiles(urls, destinationDirectory: currentURL, isCopy: isCopy)
+        return true
+    }
+
     private func applyViewMode() {
         listView.isHidden = viewMode != .list
         iconView.isHidden = viewMode != .icons
+        galleryView.isHidden = viewMode != .gallery
         columnView.isHidden = viewMode != .columns
         listAndIconContainer.isHidden = viewMode == .columns
         syncAllTagsColumnVisibility()
@@ -1052,6 +1092,9 @@ final class PaneView: NSView, NSMenuDelegate {
         case .icons:
             iconView.update(sections: sections)
             iconView.focus()
+        case .gallery:
+            galleryView.update(sections: sections)
+            galleryView.focus()
         case .columns:
             if isTagView || isCleared {
                 columnView.refreshWithCustomItems(items, sort: sortField, ascending: ascending)
@@ -1126,6 +1169,7 @@ final class PaneView: NSView, NSMenuDelegate {
         switch viewMode {
         case .list: return listView.selectedItems
         case .icons: return iconView.selectedItems
+        case .gallery: return galleryView.selectedItems
         case .columns: return columnView.selectedItems
         }
     }
@@ -1159,6 +1203,7 @@ final class PaneView: NSView, NSMenuDelegate {
         directoryWatcher?.stop()
         directoryWatcher = nil
         previewPane.closePreviewView()
+        galleryView.closePreviewView()
     }
 
     private func syncPreviewPaneState() {
@@ -1442,6 +1487,7 @@ final class PaneView: NSView, NSMenuDelegate {
         switch viewMode {
         case .list: listView.focus()
         case .icons: iconView.focus()
+        case .gallery: galleryView.focus()
         case .columns: columnView.focus()
         }
     }
@@ -1597,6 +1643,7 @@ final class PaneView: NSView, NSMenuDelegate {
         switch viewMode {
         case .list: listView.selectAll()
         case .icons: iconView.selectAll()
+        case .gallery: galleryView.selectAll()
         case .columns: columnView.selectAll()
         }
         updateStatus()
@@ -1606,6 +1653,7 @@ final class PaneView: NSView, NSMenuDelegate {
         switch viewMode {
         case .list: listView.deselectAll()
         case .icons: iconView.deselectAll()
+        case .gallery: galleryView.deselectAll()
         case .columns: columnView.clearSelection()
         }
         updateStatus()
@@ -1789,6 +1837,8 @@ final class PaneView: NSView, NSMenuDelegate {
             listView.startRenameSelected()
         case .icons:
             iconView.startRenameSelected()
+        case .gallery:
+            galleryView.startRenameSelected()
         case .columns:
             columnView.startRenameOnActiveColumn()
         }
@@ -2307,6 +2357,7 @@ final class PaneView: NSView, NSMenuDelegate {
         switch viewMode {
         case .list: listView.select(urls: urls)
         case .icons: iconView.select(urls: urls)
+        case .gallery: galleryView.select(urls: urls)
         case .columns: columnView.select(urls: urls)
         }
         updateStatus()
