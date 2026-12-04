@@ -110,12 +110,10 @@ enum SidebarCategory: String, CaseIterable {
                     ? NSColor(srgbRed: 0x2B / 255.0, green: 0xB7 / 255.0, blue: 0xCE / 255.0, alpha: 1.0)
                     : NSColor(srgbRed: 0x00 / 255.0, green: 0x93 / 255.0, blue: 0xAA / 255.0, alpha: 1.0)
             }
-        case .locations, .servers:
-            // 访达浅色实测 #656565（Macintosh HD / 网络等），深色自动走 secondaryLabelColor
-            return NSColor(name: nil) { appearance in
-                let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                return isDark ? .secondaryLabelColor : NSColor(srgbRed: 0x65 / 255.0, green: 0x65 / 255.0, blue: 0x65 / 255.0, alpha: 1.0)
-            }
+        case .locations:
+            return .systemIndigo
+        case .servers:
+            return .systemOrange
         case .tags:
             return .secondaryLabelColor
         }
