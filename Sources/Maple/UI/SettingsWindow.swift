@@ -1263,10 +1263,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTableViewDat
     private func resetTCC(service: String) {
         var bundleIDs: Set<String> = [
             "com.liceal.maple",
-            "com.maple.app",
-            "com.workbuddy.maple",
-            "com.workbuddy.qspacelite",
-            "com.qspacelite.app"
+            "com.maple.app"
         ]
         if let mainID = Bundle.main.bundleIdentifier, !mainID.isEmpty {
             bundleIDs.insert(mainID)

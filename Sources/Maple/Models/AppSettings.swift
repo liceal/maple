@@ -171,26 +171,7 @@ struct ServerEntry: Codable, Equatable {
 
 /// 轻量偏好存储。全部落在 UserDefaults，启动时恢复上次状态。
 enum AppSettings {
-    private static let store: UserDefaults = {
-        let s = UserDefaults.standard
-        let legacyMigrations: [(flag: String, suite: String)] = [
-            ("__migrated_from_workbuddy_maple_v1", "com.workbuddy.maple"),
-            ("__migrated_from_qspacelite_v1", "com.workbuddy.qspacelite")
-        ]
-        for item in legacyMigrations where !s.bool(forKey: item.flag) {
-            s.set(true, forKey: item.flag)
-            if let legacy = UserDefaults(suiteName: item.suite) {
-                let dict = legacy.dictionaryRepresentation()
-                for (key, val) in dict {
-                    if s.object(forKey: key) == nil {
-                        s.set(val, forKey: key)
-                    }
-                }
-                s.synchronize()
-            }
-        }
-        return s
-    }()
+    private static let store: UserDefaults = UserDefaults.standard
 
     private static var _appearance: AppAppearance = {
         guard let val = store.string(forKey: "appAppearance"),
