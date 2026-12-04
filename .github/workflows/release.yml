@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version (e.g. 1.0.1)'
+        description: 'Version (e.g. 1.2.0)'
         required: false
         default: ''
 
@@ -30,7 +30,6 @@ jobs:
           if [ -n "${{ github.event.inputs.version }}" ]; then
             VERSION="${{ github.event.inputs.version }}"
           else
-            # Strip prefix 'v' if present (e.g. v1.0.1 -> 1.0.1)
             VERSION="${GITHUB_REF_NAME#v}"
           fi
           echo "VERSION=$VERSION" >> $GITHUB_ENV
@@ -53,9 +52,105 @@ jobs:
           brew install create-dmg || true
 
       - name: Build Application and DMGs
+        shell: bash
         run: |
-          chmod +x build_app.sh
-          ./build_app.sh "$VERSION"
+          set -euo pipefail
+          swift build -c release --arch arm64 --arch x86_64 --disable-sandbox --product Maple
+
+          BIN_MAPLE=".build/apple/Products/Release/Maple"
+          [ -f "$BIN_MAPLE" ] || BIN_MAPLE=".build/release/Maple"
+
+          python3 Resources/generate_dmg_background.py
+          mkdir -p dist
+          STAGE_ROOT=$(mktemp -d)
+          trap 'rm -rf "$STAGE_ROOT"' EXIT
+
+          package_dmg() {
+            local arch="$1"
+            local stage="$STAGE_ROOT/$arch"
+            local app="$stage/Maple.app"
+            local dmg="$PWD/dist/Maple-${arch}.dmg"
+
+            mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+            lipo "$BIN_MAPLE" -thin "$arch" -output "$app/Contents/MacOS/Maple"
+            chmod +x "$app/Contents/MacOS/Maple"
+
+            [ -f Resources/AppIcon.icns ] && cp Resources/AppIcon.icns "$app/Contents/Resources/"
+            cp Resources/*.tiff Resources/*.aif "$app/Contents/Resources/" 2>/dev/null || true
+
+            cat > "$app/Contents/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+              <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+              <key>CFBundleLocalizations</key><array><string>zh-Hans</string><string>en</string></array>
+              <key>CFBundleName</key><string>Maple</string>
+              <key>CFBundleDisplayName</key><string>Maple</string>
+              <key>CFBundleIdentifier</key><string>com.liceal.maple</string>
+              <key>CFBundleExecutable</key><string>Maple</string>
+              <key>CFBundleIconFile</key><string>AppIcon</string>
+              <key>CFBundlePackageType</key><string>APPL</string>
+              <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+              <key>CFBundleVersion</key><string>${VERSION}</string>
+              <key>LSMinimumSystemVersion</key><string>11.0</string>
+              <key>NSHighResolutionCapable</key><true/>
+              <key>NSPrincipalClass</key><string>NSApplication</string>
+              <key>NSSupportsAutomaticTermination</key><false/>
+              <key>NSQuitAlwaysKeepsWindows</key><false/>
+              <key>LSArchitecturePriority</key><array><string>${arch}</string></array>
+              <key>NSDesktopFolderUsageDescription</key><string>Maple 需要访问“桌面”文件夹以浏览与搜索文件。</string>
+              <key>NSDocumentsFolderUsageDescription</key><string>Maple 需要访问“文稿”文件夹以浏览与搜索文件。</string>
+              <key>NSDownloadsFolderUsageDescription</key><string>Maple 需要访问“下载”文件夹以浏览与搜索文件。</string>
+              <key>NSRemovableVolumesUsageDescription</key><string>Maple 需要访问外置磁盘以浏览与搜索文件。</string>
+              <key>NSNetworkVolumesUsageDescription</key><string>Maple 需要访问网络卷以浏览文件。</string>
+              <key>NSAppleEventsUsageDescription</key><string>Maple 需要控制“访达”以读取系统废纸篓内容和执行清倒废纸篓操作。</string>
+              <key>NSSystemAdministrationUsageDescription</key><string>Maple 需要完全磁盘访问权限以浏览受保护的系统目录与废纸篓。</string>
+              <key>CFBundleDocumentTypes</key>
+              <array>
+                  <dict>
+                      <key>CFBundleTypeName</key><string>Folder</string>
+                      <key>CFBundleTypeRole</key><string>Viewer</string>
+                      <key>LSHandlerRank</key><string>Alternate</string>
+                      <key>LSItemContentTypes</key>
+                      <array>
+                          <string>public.folder</string>
+                          <string>public.directory</string>
+                      </array>
+                  </dict>
+              </array>
+          </dict>
+          </plist>
+          PLIST
+
+            xattr -cr "$app" 2>/dev/null || true
+            codesign --force --deep --sign - "$app"
+            codesign --verify --deep --strict "$app"
+
+            rm -f "$dmg"
+            if command -v create-dmg >/dev/null 2>&1; then
+              create-dmg \
+                --volname "Maple" \
+                --volicon "Resources/AppIcon.icns" \
+                --background "Resources/dmg_background.png" \
+                --window-pos 400 180 \
+                --window-size 560 340 \
+                --icon-size 96 \
+                --icon "Maple.app" 140 150 \
+                --hide-extension "Maple.app" \
+                --app-drop-link 420 150 \
+                --format UDZO \
+                --hdiutil-quiet \
+                "$dmg" "$stage" || true
+            fi
+            if [ ! -f "$dmg" ]; then
+              ln -s /Applications "$stage/Applications"
+              hdiutil create -srcfolder "$stage" -volname "Maple" -format UDZO -imagekey zlib-level=9 "$dmg" -quiet
+            fi
+          }
+
+          package_dmg arm64
+          package_dmg x86_64
 
       - name: Generate Checksums
         run: |
@@ -77,20 +172,13 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Clean Up Older Pre-releases and Stale Drafts
+      - name: Clean Up Older Pre-releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CURRENT_TAG: ${{ github.ref_name }}
         run: |
-          # 发新 Beta 时仅保留最新一条 Beta；发正式版时清理旧的 Pre-release，保持 Releases 列表整洁
           gh release list --limit 30 --json tagName,isPrerelease \
             --jq '.[] | select(.isPrerelease == true and .tagName != env.CURRENT_TAG) | .tagName' \
             | while read -r old_tag; do
                 [ -n "$old_tag" ] && gh release delete "$old_tag" --yes || true
-              done
-          # 清理历史遗留的 Maple v1.1.1 Draft 草稿
-          gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
-            --jq '.[] | select(.draft == true and .name == "Maple v1.1.1") | .id' \
-            | while read -r draft_id; do
-                [ -n "$draft_id" ] && gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${draft_id}" || true
               done

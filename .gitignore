@@ -40,6 +40,7 @@ xcuserdata/
 .legacy-src/
 
 # Secrets & Local Configurations
+build_app.sh
 build_mas.sh
 .env
 .env.*
