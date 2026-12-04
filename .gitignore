@@ -38,7 +38,6 @@ xcuserdata/
 
 # Temporary & Legacy Backups
 .legacy-src/
-.workbuddy/
 
 # Secrets & Local Configurations
 build_app.sh
