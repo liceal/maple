@@ -41,6 +41,7 @@ xcuserdata/
 .workbuddy/
 
 # Secrets & Local Configurations
+build_app.sh
 .env
 .env.*
 *.pem
