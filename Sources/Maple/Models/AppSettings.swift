@@ -829,6 +829,25 @@ enum AppSettings {
     /// 外部应用（如微信、VS Code、浏览器）调起打开文件夹时的行为：
     /// "tab": 在当前窗口新标签/窗格打开 (默认)
     /// "window": 在新独立窗口打开
+    /// 是否接收 Beta 测试版更新（开启后同时接收正式版与预发布版；若用户手动安装了 `-beta` / `-rc` 版本，首次自动开启一次）。
+    static var receiveBetaUpdates: Bool {
+        get {
+            if let explicit = store.object(forKey: "receiveBetaUpdates") as? Bool {
+                return explicit
+            }
+            let current = UpdateChecker.currentVersion.lowercased()
+            let isRunningPreRelease = current.contains("-beta") || current.contains("-alpha") || current.contains("-rc")
+            if isRunningPreRelease {
+                store.set(true, forKey: "receiveBetaUpdates")
+                return true
+            }
+            return false
+        }
+        set {
+            store.set(newValue, forKey: "receiveBetaUpdates")
+        }
+    }
+
     static var externalFolderOpenMode: String {
         get { _externalFolderOpenMode }
         set {

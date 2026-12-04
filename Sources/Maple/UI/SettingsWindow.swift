@@ -1046,6 +1046,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTableViewDat
         updateButton.bezelStyle = .rounded
         updateButton.font = .systemFont(ofSize: 12)
         stack.addArrangedSubview(updateButton)
+
+        let betaCheck = NSButton(checkboxWithTitle: "接收 Beta 测试版更新".localized, target: self, action: #selector(betaUpdatesToggled(_:)))
+        betaCheck.font = .systemFont(ofSize: 12)
+        betaCheck.state = AppSettings.receiveBetaUpdates ? .on : .off
+        stack.addArrangedSubview(betaCheck)
         #endif
 
         NSLayoutConstraint.activate([
@@ -1066,6 +1071,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTableViewDat
             sender?.isEnabled = true
             sender?.title = "检查更新…".localized
         }
+    }
+
+    @objc private func betaUpdatesToggled(_ sender: NSButton) {
+        AppSettings.receiveBetaUpdates = (sender.state == .on)
     }
     #endif
 

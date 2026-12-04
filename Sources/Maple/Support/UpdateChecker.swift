@@ -8,7 +8,7 @@ public final class UpdateChecker: NSObject {
         if let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, !ver.isEmpty {
             return ver
         }
-        return "1.1.9"
+        return "1.2.0-beta.1"
     }
 
     private let repoOwner = "liceal"
@@ -21,10 +21,16 @@ public final class UpdateChecker: NSObject {
         super.init()
     }
 
-    /// 检查更新
+    /// 检查更新（支持正式版 / Beta 测试版双通道：
+    /// - 未开启「接收 Beta 测试版更新」时仅查询 `/releases/latest` 正式版；
+    /// - 开启后查询 `/releases?per_page=10`，在正式版与预发布版中择优推送最高版本）。
     /// - Parameter isUserInitiated: 是否为用户主动点击。如果为 true，当是最新版或失败时会弹窗告知用户；若为静默后台检查则不打扰用户。
     public func checkForUpdates(isUserInitiated: Bool = true) {
-        guard let url = URL(string: "https://api.github.com/repos/\(repoOwner)/\(repoName)/releases/latest") else {
+        let includeBeta = AppSettings.receiveBetaUpdates
+        let endpoint = includeBeta
+            ? "https://api.github.com/repos/\(repoOwner)/\(repoName)/releases?per_page=10"
+            : "https://api.github.com/repos/\(repoOwner)/\(repoName)/releases/latest"
+        guard let url = URL(string: endpoint) else {
             return
         }
 
@@ -54,10 +60,34 @@ public final class UpdateChecker: NSObject {
             }
 
             do {
-                if let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                   let tagName = json["tag_name"] as? String {
-                    
-                    let remoteVer = tagName.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
+                let rawObj = try JSONSerialization.jsonObject(with: data)
+                let candidates: [[String: Any]]
+                if let list = rawObj as? [[String: Any]] {
+                    candidates = list.filter { ($0["draft"] as? Bool) != true }
+                } else if let single = rawObj as? [String: Any] {
+                    candidates = [single]
+                } else {
+                    candidates = []
+                }
+
+                // 在候选 Release 中选出语义化版本号最高的一条
+                var bestRelease: [String: Any]?
+                var bestVersion: String?
+                for rel in candidates {
+                    guard let tag = rel["tag_name"] as? String else { continue }
+                    let ver = tag.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
+                    if let currentBest = bestVersion {
+                        if self.isVersion(ver, newerThan: currentBest) {
+                            bestVersion = ver
+                            bestRelease = rel
+                        }
+                    } else {
+                        bestVersion = ver
+                        bestRelease = rel
+                    }
+                }
+
+                if let json = bestRelease, let remoteVer = bestVersion {
                     let localVer = UpdateChecker.currentVersion.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
                     let releaseNotes = (json["body"] as? String) ?? "修复若干已知问题，提升使用体验。"
                     let htmlUrl = (json["html_url"] as? String) ?? "https://github.com/\(self.repoOwner)/\(self.repoName)/releases"
@@ -120,19 +150,47 @@ public final class UpdateChecker: NSObject {
         }.resume()
     }
 
-    /// 比较两个版本号：remote > local 返回 true
+    /// 语义化版本比较（支持正式版与预发布版：`1.2.0-beta.1` < `1.2.0-beta.2` < `1.2.0-rc.1` < `1.2.0`）。
     private func isVersion(_ remote: String, newerThan local: String) -> Bool {
-        let rParts = remote.split(separator: ".").compactMap { Int($0) }
-        let lParts = local.split(separator: ".").compactMap { Int($0) }
+        let r = parseSemVer(remote)
+        let l = parseSemVer(local)
 
-        let count = max(rParts.count, lParts.count)
+        let count = max(r.core.count, l.core.count)
         for i in 0..<count {
-            let r = i < rParts.count ? rParts[i] : 0
-            let l = i < lParts.count ? lParts[i] : 0
-            if r > l { return true }
-            if r < l { return false }
+            let rv = i < r.core.count ? r.core[i] : 0
+            let lv = i < l.core.count ? l.core[i] : 0
+            if rv != lv { return rv > lv }
         }
-        return false
+
+        // 主版本号相同：正式版（pre == nil）高于任意预发布版
+        switch (r.pre, l.pre) {
+        case (nil, nil): return false
+        case (nil, .some): return true
+        case (.some, nil): return false
+        case (.some(let rp), .some(let lp)):
+            if rp.rank != lp.rank { return rp.rank > lp.rank }
+            return rp.number > lp.number
+        }
+    }
+
+    private func parseSemVer(_ raw: String) -> (core: [Int], pre: (rank: Int, number: Int)?) {
+        let parts = raw.split(separator: "-", maxSplits: 1).map(String.init)
+        let core = parts[0].split(separator: ".").compactMap { Int($0) }
+        guard parts.count == 2 else { return (core, nil) }
+
+        let tag = parts[1].lowercased()
+        let rank: Int
+        if tag.hasPrefix("rc") {
+            rank = 3
+        } else if tag.hasPrefix("beta") {
+            rank = 2
+        } else if tag.hasPrefix("alpha") {
+            rank = 1
+        } else {
+            rank = 0
+        }
+        let digits = tag.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }.first ?? 0
+        return (core, (rank, digits))
     }
 
     private func showNewVersionAlert(newVersion: String, currentVersion: String, notes: String, dmgURL: URL?, htmlUrl: String) {

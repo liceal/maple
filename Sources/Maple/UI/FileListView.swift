@@ -164,15 +164,23 @@ final class FileListView: NSView {
         }
     }
 
-    /// 树节点：children 为 nil 表示还没读取过子目录
+    /// 树节点：children 为 nil 表示还没读取过子目录。
+    /// 节点对象在刷新（`update(sections:)`）时按路径复用：NSOutlineView 以对象身份记录展开状态，
+    /// 复用节点后 `reloadData()` 不会把已展开的文件夹收起（实测：换新对象会整体收起且不发任何折叠通知）。
     private final class FileNode: NSObject {
-        let item: FileItem
+        private(set) var item: FileItem
         var children: [FileNode]?
         /// 目录里是否有内容（空目录不显示展开三角，与访达一致）
         private var expandable: Bool?
 
         init(item: FileItem) {
             self.item = item
+        }
+
+        /// 复用节点时刷新元数据（修改日期、标签、大小等），并重置「是否可展开」缓存。
+        func refresh(with newItem: FileItem) {
+            item = newItem
+            expandable = nil
         }
 
         func isExpandable() -> Bool {
@@ -673,12 +681,16 @@ final class FileListView: NSView {
         let previous = selectedURLs()
         self.sections = sections
 
+        // 按路径收集旧节点以便复用：保持对象身份，已展开的文件夹在刷新后不会被 NSOutlineView 收起
+        var pool: [String: FileNode] = [:]
+        collectNodes(topLevel.compactMap { $0 as? FileNode }, into: &pool)
+
         var nodes: [Any] = []
         for section in sections {
             if !section.title.isEmpty {
                 nodes.append(GroupNode(title: section.title, count: section.items.count))
             }
-            nodes.append(contentsOf: section.items.map { FileNode(item: $0) })
+            nodes.append(contentsOf: section.items.map { reuseNode(for: $0, pool: pool) })
         }
         topLevel = nodes
         outline.reloadData()
@@ -783,14 +795,41 @@ final class FileListView: NSView {
 
     private func children(of node: FileNode) -> [FileNode] {
         if let cached = node.children { return cached }
+        let nodes = loadChildren(of: node, pool: [:])
+        node.children = nodes
+        return nodes
+    }
+
+    /// 读取并排序某个文件夹的子项，已存在于 `pool` 的路径复用旧节点（保留其展开状态与已读子树）。
+    private func loadChildren(of node: FileNode, pool: [String: FileNode]) -> [FileNode] {
         let found = FileItem.contents(of: node.item.url, showHidden: AppSettings.showHidden)
         let sorted = FileOrganizer.sections(items: found,
                                             sort: sortField,
                                             ascending: ascending,
                                             group: .none).first?.items ?? found
-        let nodes = sorted.map { FileNode(item: $0) }
-        node.children = nodes
-        return nodes
+        return sorted.map { reuseNode(for: $0, pool: pool) }
+    }
+
+    /// 递归收集节点（含已读取的子树），键为文件路径。
+    private func collectNodes(_ nodes: [FileNode], into pool: inout [String: FileNode]) {
+        for node in nodes {
+            pool[node.item.url.path] = node
+            if let kids = node.children { collectNodes(kids, into: &pool) }
+        }
+    }
+
+    /// 复用同一路径的旧节点并刷新其元数据；处于展开状态的文件夹同步刷新子项（仍复用子节点），
+    /// 其余文件夹丢弃子项缓存，下次展开时再按最新磁盘内容读取。
+    private func reuseNode(for item: FileItem, pool: [String: FileNode]) -> FileNode {
+        let path = item.url.path
+        guard let existing = pool[path] else { return FileNode(item: item) }
+        existing.refresh(with: item)
+        if item.isNavigable, existing.children != nil, expandedPaths.contains(path) {
+            existing.children = loadChildren(of: existing, pool: pool)
+        } else {
+            existing.children = nil
+        }
+        return existing
     }
 
     /// 排序变化后丢弃已读子目录，重新按新规则读取。
@@ -807,12 +846,13 @@ final class FileListView: NSView {
         }
     }
 
+    /// 恢复展开状态。必须「父级先于子级」：NSOutlineView 在父级收起时对子级调用 `expandItem` 会静默失败，
+    /// 且父级稍后展开也不会补上（已实测），所以按路径长度升序（祖先路径必然更短）逐个展开。
     private func restoreExpansion() {
         guard !expandedPaths.isEmpty else { return }
-        for path in expandedPaths {
-            if let node = findNode(path: path) {
-                outline.expandItem(node)
-            }
+        for path in expandedPaths.sorted(by: { $0.count < $1.count }) {
+            guard let node = findNode(path: path), !outline.isItemExpanded(node) else { continue }
+            outline.expandItem(node)
         }
     }
 

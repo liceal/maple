@@ -34,6 +34,11 @@ jobs:
             VERSION="${GITHUB_REF_NAME#v}"
           fi
           echo "VERSION=$VERSION" >> $GITHUB_ENV
+          if echo "$VERSION" | grep -qiE '-(alpha|beta|rc)'; then
+            echo "IS_PRERELEASE=true" >> $GITHUB_ENV
+          else
+            echo "IS_PRERELEASE=false" >> $GITHUB_ENV
+          fi
           echo "Building Maple version: $VERSION"
 
       - name: Set up Python
@@ -64,9 +69,28 @@ jobs:
           name: "Maple v${{ env.VERSION }}"
           tag_name: ${{ github.ref_name }}
           body_path: RELEASE_NOTES.md
+          prerelease: ${{ env.IS_PRERELEASE == 'true' }}
           files: |
             dist/*.dmg
             dist/SHA256SUMS.txt
           generate_release_notes: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Clean Up Older Pre-releases and Stale Drafts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CURRENT_TAG: ${{ github.ref_name }}
+        run: |
+          # 发新 Beta 时仅保留最新一条 Beta；发正式版时清理旧的 Pre-release，保持 Releases 列表整洁
+          gh release list --limit 30 --json tagName,isPrerelease \
+            --jq '.[] | select(.isPrerelease == true and .tagName != env.CURRENT_TAG) | .tagName' \
+            | while read -r old_tag; do
+                [ -n "$old_tag" ] && gh release delete "$old_tag" --yes || true
+              done
+          # 清理历史遗留的 Maple v1.1.1 Draft 草稿
+          gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq '.[] | select(.draft == true and .name == "Maple v1.1.1") | .id' \
+            | while read -r draft_id; do
+                [ -n "$draft_id" ] && gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${draft_id}" || true
+              done
