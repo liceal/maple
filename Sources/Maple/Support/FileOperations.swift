@@ -417,6 +417,7 @@ enum FileOperations {
                     }
 
                     // 2. 针对废纸篓等受系统 TCC/Finder 保护的文件，通过 Finder AppleScript 彻底删除
+                    #if !APP_STORE
                     let escapedPath = url.path.replacingOccurrences(of: "\\", with: "\\\\")
                                               .replacingOccurrences(of: "\"", with: "\\\"")
                     let script = """
@@ -451,6 +452,7 @@ enum FileOperations {
                     if !fm.fileExists(atPath: url.path) {
                         anySuccess = true
                     }
+                    #endif
                 }
 
                 DispatchQueue.main.async {
@@ -484,6 +486,10 @@ enum FileOperations {
 
     /// 清倒废纸篓（带二次确认弹窗与清倒音效）
     static func emptyTrash(window: NSWindow? = nil, completion: (() -> Void)? = nil) {
+        #if APP_STORE
+        completion?()
+        return
+        #else
         let alert = NSAlert()
         alert.messageText = "确定要清倒废纸篓吗？".localized
         alert.informativeText = "此操作将永久抹掉废纸篓中的所有项目，且无法撤销。".localized
@@ -513,6 +519,7 @@ enum FileOperations {
                 performEmpty()
             }
         }
+        #endif
     }
 
     // MARK: - 原生交互音效系统

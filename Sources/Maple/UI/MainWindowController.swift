@@ -809,9 +809,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, QLPrevie
         connectServerItem.target = self
         menu.addItem(connectServerItem)
 
+        #if !APP_STORE
         let updateItem = NSMenuItem(title: "检查更新…".localized, action: #selector(checkForUpdatesClicked), keyEquivalent: "")
         updateItem.target = self
         menu.addItem(updateItem)
+        #endif
 
         menu.addItem(.separator())
 
@@ -883,9 +885,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, QLPrevie
         AppDelegate.shared?.showConnectServerWindow(initialEntry: nil)
     }
 
+    #if !APP_STORE
     @objc private func checkForUpdatesClicked() {
         UpdateChecker.shared.checkForUpdates(isUserInitiated: true)
     }
+    #endif
 
     @objc private func toggleHiddenClicked() {
         AppSettings.showHidden.toggle()

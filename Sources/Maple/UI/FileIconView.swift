@@ -61,9 +61,9 @@ final class FileIconView: NSView {
 
         FileIconItem.iconSize = iconSize
         flowLayout.itemSize = Self.itemSize(for: iconSize)
-        flowLayout.minimumInteritemSpacing = 8
-        flowLayout.minimumLineSpacing = 10
-        flowLayout.sectionInset = NSEdgeInsets(top: 10, left: 10, bottom: 16, right: 10)
+        flowLayout.minimumInteritemSpacing = ViewLayoutMetrics.Icon.interitemSpacing
+        flowLayout.minimumLineSpacing = ViewLayoutMetrics.Icon.lineSpacing
+        flowLayout.sectionInset = ViewLayoutMetrics.Icon.sectionInset
         flowLayout.headerReferenceSize = .zero
 
         collection.wantsLayer = true
@@ -379,7 +379,7 @@ final class FileIconView: NSView {
     // MARK: - 数据与布局（原生紧凑流式布局，硬件加速 120 帧）
 
     static func itemSize(for iconSize: CGFloat) -> NSSize {
-        NSSize(width: max(72, iconSize + 28), height: iconSize + 44)
+        ViewLayoutMetrics.Icon.itemSize(for: iconSize)
     }
 
     /// 应用由显示选项调节的图标尺寸，仅在设置改变时刷新
@@ -1045,7 +1045,7 @@ final class FileIconItem: NSCollectionViewItem {
 
         // 4. 文件名文本
         label.translatesAutoresizingMaskIntoConstraints = false
-        label.font = .systemFont(ofSize: 11)
+        label.font = .systemFont(ofSize: ViewLayoutMetrics.Icon.fontSize)
         label.alignment = .center
         label.maximumNumberOfLines = 2
         label.lineBreakMode = .byTruncatingMiddle
@@ -1118,7 +1118,7 @@ final class FileIconItem: NSCollectionViewItem {
 
     private func layoutRenameField() {
         guard let field = renameField else { return }
-        let font = field.font ?? .systemFont(ofSize: 11)
+        let font = field.font ?? .systemFont(ofSize: ViewLayoutMetrics.Icon.fontSize)
         let currentStr = (field.currentEditor() as? NSTextView)?.string ?? field.stringValue
         let textW = (currentStr as NSString).size(withAttributes: [.font: font]).width
         let maxW = max(56, view.bounds.width - 6)
@@ -1136,7 +1136,7 @@ final class FileIconItem: NSCollectionViewItem {
         guard renameField == nil else { return }
         let original = model?.name ?? label.stringValue
         let isDir = model?.isNavigable ?? false
-        let font = label.font ?? .systemFont(ofSize: 11)
+        let font = label.font ?? .systemFont(ofSize: ViewLayoutMetrics.Icon.fontSize)
 
         let field = InlineRenameField(text: original, isDirectory: isDir, font: font, alignment: .center)
         self.renameField = field

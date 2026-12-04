@@ -317,7 +317,7 @@ enum AppSettings {
         if let raw = store.object(forKey: "cornerScheme") as? Int, let s = CornerScheme(rawValue: raw) {
             return s
         }
-        return .smart
+        return .native
     }()
     public static var cornerScheme: CornerScheme {
         get { _cornerScheme }
@@ -622,7 +622,7 @@ enum AppSettings {
     static var browserColumnWidth: CGFloat {
         get {
             let val = store.double(forKey: "browserColumnWidth")
-            return val >= 140 ? CGFloat(val) : 214
+            return val >= 140 ? CGFloat(val) : ViewLayoutMetrics.Column.defaultColumnWidth
         }
         set { store.set(Double(newValue), forKey: "browserColumnWidth") }
     }
@@ -663,13 +663,13 @@ enum AppSettings {
     /// 画廊视图底部缩略图尺寸（44~96pt）。
     static var galleryIconSize: CGFloat {
         get {
-            guard let val = store.object(forKey: "galleryIconSize") as? Double, val >= 44 else {
-                return 64
+            guard let val = store.object(forKey: "galleryIconSize") as? Double, val >= Double(ViewLayoutMetrics.Gallery.minThumbnailSize) else {
+                return ViewLayoutMetrics.Gallery.defaultThumbnailSize
             }
-            return min(96, max(44, CGFloat(val)))
+            return min(ViewLayoutMetrics.Gallery.maxThumbnailSize, max(ViewLayoutMetrics.Gallery.minThumbnailSize, CGFloat(val)))
         }
         set {
-            store.set(Double(min(96, max(44, newValue))), forKey: "galleryIconSize")
+            store.set(Double(min(ViewLayoutMetrics.Gallery.maxThumbnailSize, max(ViewLayoutMetrics.Gallery.minThumbnailSize, newValue))), forKey: "galleryIconSize")
         }
     }
 
@@ -681,7 +681,7 @@ enum AppSettings {
         }
         set {
             store.set(Double(newValue), forKey: "listIconSize")
-            store.set(Double(newValue + 8), forKey: "listRowHeight")
+            store.set(Double(ViewLayoutMetrics.List.rowHeight(for: newValue)), forKey: "listRowHeight")
         }
     }
 

@@ -137,14 +137,14 @@ final class FileGalleryView: NSView {
             multiSelectIcon.widthAnchor.constraint(equalToConstant: 72),
             multiSelectIcon.heightAnchor.constraint(equalToConstant: 72)
         ])
-        multiSelectLabel.font = .systemFont(ofSize: 13, weight: .medium)
+        multiSelectLabel.font = .systemFont(ofSize: ViewLayoutMetrics.Gallery.multiSelectFontSize, weight: .medium)
         multiSelectLabel.textColor = .secondaryLabelColor
         multiSelectContainer.addArrangedSubview(multiSelectIcon)
         multiSelectContainer.addArrangedSubview(multiSelectLabel)
         stageContainer.addSubview(multiSelectContainer)
 
         captionLabel.translatesAutoresizingMaskIntoConstraints = false
-        captionLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        captionLabel.font = .systemFont(ofSize: ViewLayoutMetrics.Gallery.captionFontSize, weight: .medium)
         captionLabel.textColor = .secondaryLabelColor
         captionLabel.alignment = .center
         captionLabel.lineBreakMode = .byTruncatingMiddle
@@ -161,9 +161,9 @@ final class FileGalleryView: NSView {
 
         // 3. 底部横向缩略图条
         flowLayout.scrollDirection = .horizontal
-        flowLayout.minimumInteritemSpacing = 8
-        flowLayout.minimumLineSpacing = 8
-        flowLayout.sectionInset = NSEdgeInsets(top: 10, left: 16, bottom: 10, right: 16)
+        flowLayout.minimumInteritemSpacing = ViewLayoutMetrics.Gallery.itemSpacing
+        flowLayout.minimumLineSpacing = ViewLayoutMetrics.Gallery.itemSpacing
+        flowLayout.sectionInset = ViewLayoutMetrics.Gallery.sectionInset
         flowLayout.itemSize = Self.cellSize(for: thumbnailSize)
 
         collection.wantsLayer = true

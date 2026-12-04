@@ -414,6 +414,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTableViewDat
         let terminalRow = makeControlRow(label: "默认终端：".localized, labelWidth: labelWidth, views: [terminalPopUp])
         stack.addArrangedSubview(terminalRow)
 
+        #if APP_STORE
+        let grantFolderBtn = NSButton(title: "授权文件夹…".localized, target: self, action: #selector(grantSandboxFolderClicked))
+        grantFolderBtn.bezelStyle = .rounded
+        let clearFolderBtn = NSButton(title: "重置授权".localized, target: self, action: #selector(clearSandboxFoldersClicked))
+        clearFolderBtn.bezelStyle = .rounded
+        let folderAccessRow = makeControlRow(label: "目录权限：".localized, labelWidth: labelWidth, views: [grantFolderBtn, clearFolderBtn])
+        stack.addArrangedSubview(folderAccessRow)
+        #else
         // 默认文件管理器：[设为默认] [恢复访达] ● 已设为默认 [?]
         let setDefBtn = NSButton(title: "设为默认".localized, target: self, action: #selector(setDefaultManagerClicked))
         setDefBtn.bezelStyle = .rounded
@@ -435,6 +443,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTableViewDat
 
         let defManagerRow = makeControlRow(label: "默认管理器：".localized, labelWidth: labelWidth, views: [setDefBtn, restoreBtn, defaultManagerStatusLabel, helpBtn])
         stack.addArrangedSubview(defManagerRow)
+        #endif
 
         // 外部打开时：在新标签页打开 / 在新独立窗口打开
         let radioExtTab = NSButton(radioButtonWithTitle: "在新标签页打开".localized, target: self, action: #selector(externalOpenRadioSelected(_:)))
@@ -1032,10 +1041,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTableViewDat
         descLabel.textColor = .secondaryLabelColor
         stack.addArrangedSubview(descLabel)
 
+        #if !APP_STORE
         let updateButton = NSButton(title: "检查更新…".localized, target: self, action: #selector(checkForUpdatesClicked(_:)))
         updateButton.bezelStyle = .rounded
         updateButton.font = .systemFont(ofSize: 12)
         stack.addArrangedSubview(updateButton)
+        #endif
 
         NSLayoutConstraint.activate([
             stack.centerXAnchor.constraint(equalTo: content.centerXAnchor),
@@ -1046,6 +1057,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTableViewDat
         return content
     }
 
+    #if !APP_STORE
     @objc private func checkForUpdatesClicked(_ sender: NSButton) {
         sender.isEnabled = false
         sender.title = "正在检查更新…".localized
@@ -1055,6 +1067,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTableViewDat
             sender?.title = "检查更新…".localized
         }
     }
+    #endif
 
     // MARK: - 9. 占位面板
 
@@ -1456,7 +1469,20 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTableViewDat
         AppSettings.defaultTerminalBundleId = id
     }
 
-    // MARK: - 默认文件管理器与外部打开模式交互
+    #if APP_STORE
+    @objc private func grantSandboxFolderClicked() {
+        SandboxBookmarkManager.shared.requestAccess(window: window) { [weak self] url in
+            if url != nil {
+                self?.onSettingsChanged?()
+            }
+        }
+    }
+
+    @objc private func clearSandboxFoldersClicked() {
+        SandboxBookmarkManager.shared.clearAllBookmarks()
+        onSettingsChanged?()
+    }
+    #endif
 
     @objc private func setDefaultManagerClicked() {
         DefaultFileManager.setAsDefault()

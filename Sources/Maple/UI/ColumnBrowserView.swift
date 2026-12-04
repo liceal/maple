@@ -932,7 +932,7 @@ final class BrowserColumn: NSView, NSTableViewDataSource, NSTableViewDelegate {
         table.addTableColumn(tableColumn)
         table.headerView = nil
         table.style = .fullWidth
-        table.rowHeight = 26
+        table.rowHeight = ViewLayoutMetrics.Column.rowHeight
         table.intercellSpacing = NSSize(width: 0, height: 0)
         table.selectionHighlightStyle = .regular
         table.allowsMultipleSelection = true
@@ -1376,7 +1376,7 @@ private final class ColumnRowCell: NSTableCellView {
         }
         icon.imageScaling = .scaleProportionallyDown
         icon.unregisterDraggedTypes()
-        title.font = .systemFont(ofSize: 12.5)
+        title.font = .systemFont(ofSize: ViewLayoutMetrics.Row.fontSize)
         title.lineBreakMode = .byTruncatingMiddle
         title.isEditable = false
         title.isSelectable = false
@@ -1415,7 +1415,7 @@ private final class ColumnRowCell: NSTableCellView {
         guard !isInlineEditing else { return false }
         let local = convert(pointInTable, from: table)
         guard local.y >= 0 && local.y <= bounds.height else { return false }
-        let font = title.font ?? .systemFont(ofSize: 12.5)
+        let font = title.font ?? .systemFont(ofSize: ViewLayoutMetrics.Row.fontSize)
         let rawTextW = ceil((title.stringValue as NSString).size(withAttributes: [.font: font]).width) + 4
         let actualTextW = title.frame.width > 0 ? min(title.frame.width, rawTextW) : rawTextW
         let textMinX = title.frame.minX
@@ -1427,7 +1427,7 @@ private final class ColumnRowCell: NSTableCellView {
         guard renameField == nil else { return }
         let original = currentItem?.name ?? title.stringValue
         let isDir = currentItem?.isNavigable ?? false
-        let font = title.font ?? .systemFont(ofSize: 12.5)
+        let font = title.font ?? .systemFont(ofSize: ViewLayoutMetrics.Row.fontSize)
 
         let field = InlineRenameField(text: original, isDirectory: isDir, font: font, alignment: .left)
         self.renameField = field
@@ -1511,7 +1511,7 @@ private final class ColumnRowCell: NSTableCellView {
         let nameX = icon.frame.maxX + 4
         let maxRight = chevron.isHidden ? (cellW - rightMargin) : (chevron.frame.minX - 4)
         let maxAvailableW = max(50, maxRight - nameX)
-        let font = field.font ?? .systemFont(ofSize: 12.5)
+        let font = field.font ?? .systemFont(ofSize: ViewLayoutMetrics.Row.fontSize)
         let currentStr = (field.currentEditor() as? NSTextView)?.string ?? field.stringValue
         let textW = (currentStr as NSString).size(withAttributes: [.font: font]).width
         let fieldWidth = min(maxAvailableW, max(56, ceil(textW) + 20))
@@ -1524,8 +1524,8 @@ private final class ColumnRowCell: NSTableCellView {
     override func layout() {
         super.layout()
         let height = bounds.height
-        let iconSize = Theme.listIconSize
-        icon.frame = NSRect(x: 9, y: (height - iconSize) / 2, width: iconSize, height: iconSize)
+        let iconSize = ViewLayoutMetrics.Row.defaultIconSize
+        icon.frame = NSRect(x: ViewLayoutMetrics.Column.iconLeadingInset, y: floor((height - iconSize) / 2), width: iconSize, height: iconSize)
 
         let visibleW: CGFloat
         if let clip = (superview as? NSTableRowView)?.superview?.enclosingScrollView?.contentView, clip.bounds.width > 0 {
@@ -1535,13 +1535,13 @@ private final class ColumnRowCell: NSTableCellView {
         }
         let cellW = min(bounds.width, visibleW)
 
-        let rightMargin: CGFloat = 14
-        let chevronWidth: CGFloat = 13
-        let chevronGap: CGFloat = 6
+        let rightMargin = ViewLayoutMetrics.Column.trailingMargin
+        let chevronWidth = ViewLayoutMetrics.Column.chevronWidth
+        let chevronGap = ViewLayoutMetrics.Column.chevronGap
 
-        // 箭头放置在最右侧（右边距 14）
+        // 箭头放置在最右侧
         chevron.frame = NSRect(x: cellW - rightMargin - chevronWidth,
-                               y: (height - 12) / 2,
+                               y: floor((height - 12) / 2),
                                width: chevronWidth,
                                height: 12)
 
@@ -1553,23 +1553,25 @@ private final class ColumnRowCell: NSTableCellView {
             updateRenameFieldFrame()
             tagDotsView.isHidden = true
         } else {
-            let textHeight: CGFloat = 17
-            let nameX = icon.frame.maxX + 7
+            // 仅依赖独立的 ViewLayoutMetrics，与列表视图解耦且视觉度量完全一致
+            let textHeight: CGFloat = ceil(title.fittingSize.height)
+            let textY: CGFloat = (height - textHeight) / 2 + ViewLayoutMetrics.Row.textVerticalOffset
+            let nameX = icon.frame.maxX + ViewLayoutMetrics.Row.textGap(for: iconSize)
             let tagCount = currentItem?.tags.count ?? 0
             if tagCount > 0 {
                 let dotsW = TagDotsView.preferredWidth(count: tagCount)
                 let tagX = tagRightAnchor - dotsW
                 tagDotsView.isHidden = false
-                tagDotsView.frame = NSRect(x: tagX, y: (height - 12) / 2, width: dotsW, height: 12)
+                tagDotsView.frame = NSRect(x: tagX, y: floor((height - 12) / 2), width: dotsW, height: 12)
 
                 let titleRight = tagX - 6
                 let titleWidth = max(20, titleRight - nameX)
-                title.frame = NSRect(x: nameX, y: (height - textHeight) / 2, width: titleWidth, height: textHeight)
+                title.frame = NSRect(x: nameX, y: textY, width: titleWidth, height: textHeight)
             } else {
                 tagDotsView.isHidden = true
                 let titleRight = chevron.isHidden ? (cellW - rightMargin) : (chevron.frame.minX - 6)
                 let titleWidth = max(20, titleRight - nameX)
-                title.frame = NSRect(x: nameX, y: (height - textHeight) / 2, width: titleWidth, height: textHeight)
+                title.frame = NSRect(x: nameX, y: textY, width: titleWidth, height: textHeight)
             }
         }
     }

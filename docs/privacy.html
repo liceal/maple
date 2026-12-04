@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>隐私政策 · Privacy Policy — Maple</title>
+    <link rel="icon" type="image/png" href="assets/app_icon.png">
+    <link rel="shortcut icon" href="favicon.ico">
+    <style>
+        :root {
+            --maple-amber: #c2531a;
+            --maple-wood: #431f0a;
+            --maple-border: #733c19;
+            --maple-bg: #fdf5e6;
+            --maple-card: #fffaf0;
+            --maple-muted: #7a5c47;
+        }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            padding: 40px 20px 80px;
+            background: var(--maple-bg);
+            color: var(--maple-wood);
+            font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+            line-height: 1.7;
+        }
+        .container {
+            max-width: 780px;
+            margin: 0 auto;
+            background: var(--maple-card);
+            border: 2px solid var(--maple-border);
+            border-radius: 14px;
+            padding: 36px 40px;
+            box-shadow: 0 6px 0 rgba(67, 31, 10, 0.14);
+        }
+        header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 12px;
+            border-bottom: 1px solid #e7d5b8;
+            padding-bottom: 20px;
+            margin-bottom: 28px;
+        }
+        .brand {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            text-decoration: none;
+            color: var(--maple-wood);
+        }
+        .brand img {
+            width: 36px;
+            height: 36px;
+            border-radius: 8px;
+        }
+        .brand h1 {
+            margin: 0;
+            font-size: 20px;
+            font-weight: 700;
+        }
+        .lang-switch {
+            display: flex;
+            gap: 8px;
+        }
+        .lang-switch button {
+            padding: 6px 12px;
+            border-radius: 8px;
+            border: 1.5px solid var(--maple-border);
+            background: #f5e4c3;
+            color: var(--maple-wood);
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .lang-switch button.active {
+            background: var(--maple-amber);
+            color: #fff9f0;
+            border-color: #54220b;
+        }
+        h2 {
+            font-size: 24px;
+            margin: 0 0 6px;
+        }
+        .updated {
+            color: var(--maple-muted);
+            font-size: 13px;
+            margin-bottom: 24px;
+        }
+        h3 {
+            font-size: 17px;
+            margin: 26px 0 8px;
+            color: var(--maple-amber);
+        }
+        p, li {
+            font-size: 15px;
+            margin: 8px 0;
+        }
+        ul {
+            padding-left: 20px;
+        }
+        a {
+            color: var(--maple-amber);
+        }
+        .hidden {
+            display: none;
+        }
+        footer {
+            margin-top: 36px;
+            padding-top: 18px;
+            border-top: 1px solid #e7d5b8;
+            font-size: 13px;
+            color: var(--maple-muted);
+            display: flex;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+        @media (max-width: 600px) {
+            .container { padding: 24px 20px; }
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+    <header>
+        <a class="brand" href="./">
+            <img src="assets/app_icon.png" alt="Maple Icon">
+            <h1>Maple</h1>
+        </a>
+        <div class="lang-switch">
+            <button id="btn-zh" class="active" onclick="setLang('zh')">简体中文</button>
+            <button id="btn-en" onclick="setLang('en')">English</button>
+        </div>
+    </header>
+
+    <section id="content-zh">
+        <h2>Maple 隐私政策</h2>
+        <div class="updated">生效日期：2026 年 12 月 4 日</div>
+
+        <p>Maple 是一款纯本地运行的 macOS 多窗格文件管理器。我们高度重视您的隐私与文件安全，本隐私政策说明 Maple 如何处理您的数据与系统权限。</p>
+
+        <h3>1. 我们不收集任何个人数据</h3>
+        <ul>
+            <li>Maple <strong>不收集、不存储、不上传</strong>您的任何个人信息、文件名、文件内容、目录结构或使用行为日志。</li>
+            <li>Maple 未集成任何第三方广告 SDK、统计分析 SDK 或崩溃追踪服务。</li>
+            <li>应用的所有偏好设置（如窗口布局、主题、快捷键、侧边栏收藏）均仅保存在您本机 macOS 系统的本地配置文件中。</li>
+        </ul>
+
+        <h3>2. 文件与目录访问权限</h3>
+        <p>在 Mac App Store 沙盒版本中，Maple 仅访问您通过系统文件选择面板（NSOpenPanel）明确授权的文件夹或磁盘。您的授权状态通过 macOS 系统的安全作用域书签（Security-Scoped Bookmarks）保存在本地，以便下次启动时无需重复授权。您可以随时在应用设置或系统设置中撤销或重新授权。</p>
+
+        <h3>3. 网络连接说明</h3>
+        <ul>
+            <li><strong>Mac App Store 版本</strong>：除您主动发起的远程服务器挂载操作（如您自行配置的 SMB、WebDAV 或网络卷连接）外，Maple 不会主动发起任何网络请求。</li>
+            <li><strong>开源直发版本</strong>：仅在检查应用更新时向 GitHub Releases 公开接口发起只读版本查询，不附带任何个人或设备识别信息。</li>
+        </ul>
+
+        <h3>4. 开源透明性</h3>
+        <p>Maple 核心源代码以开源方式托管于 GitHub：<a href="https://github.com/liceal/Maple" target="_blank" rel="noopener">https://github.com/liceal/Maple</a>，欢迎随时审阅。</p>
+
+        <h3>5. 联系我们</h3>
+        <p>如果您对本隐私政策或 Maple 的隐私保护有任何疑问，欢迎通过以下方式联系开发者：</p>
+        <ul>
+            <li>电子邮件：<a href="mailto:liceal@qq.com">liceal@qq.com</a></li>
+            <li>技术支持与反馈：<a href="https://github.com/liceal/Maple/issues" target="_blank" rel="noopener">GitHub Issues</a></li>
+        </ul>
+    </section>
+
+    <section id="content-en" class="hidden">
+        <h2>Maple Privacy Policy</h2>
+        <div class="updated">Effective Date: December 4, 2026</div>
+
+        <p>Maple is a local-first multi-pane file manager for macOS. We respect your privacy and file security. This Privacy Policy explains how Maple handles your data and system permissions.</p>
+
+        <h3>1. No Personal Data Collection</h3>
+        <ul>
+            <li>Maple <strong>does not collect, store, or transmit</strong> any personal information, file names, file contents, directory structures, or usage analytics.</li>
+            <li>Maple contains no third-party advertising SDKs, analytics trackers, or crash-reporting telemetry services.</li>
+            <li>All application preferences (such as layouts, themes, shortcuts, and sidebar favorites) are stored strictly locally on your Mac.</li>
+        </ul>
+
+        <h3>2. File and Folder Access</h3>
+        <p>In the Mac App Store sandboxed edition, Maple only accesses folders and volumes that you explicitly authorize through the macOS system file picker (NSOpenPanel). Permissions are persisted locally using macOS Security-Scoped Bookmarks so you do not need to re-authorize on every launch. You can revoke or manage access at any time.</p>
+
+        <h3>3. Network Access</h3>
+        <ul>
+            <li><strong>Mac App Store Edition</strong>: Maple does not initiate outbound network requests unless you explicitly connect to a remote server or network volume (such as SMB or WebDAV) configured by you.</li>
+            <li><strong>Open-Source Direct Edition</strong>: Checks the public GitHub Releases API solely for new version availability, without sending any personal or device identifiers.</li>
+        </ul>
+
+        <h3>4. Open Source Transparency</h3>
+        <p>Maple's source code is publicly available on GitHub at <a href="https://github.com/liceal/Maple" target="_blank" rel="noopener">https://github.com/liceal/Maple</a>.</p>
+
+        <h3>5. Contact Us</h3>
+        <p>If you have any questions about this Privacy Policy or Maple, please contact us:</p>
+        <ul>
+            <li>Email: <a href="mailto:liceal@qq.com">liceal@qq.com</a></li>
+            <li>Support &amp; Feedback: <a href="https://github.com/liceal/Maple/issues" target="_blank" rel="noopener">GitHub Issues</a></li>
+        </ul>
+    </section>
+
+    <footer>
+        <span>© 2026 Maple · liceal</span>
+        <a href="./">返回首页 / Back to Home</a>
+    </footer>
+</div>
+
+<script>
+    function setLang(lang) {
+        const isZh = lang === 'zh';
+        document.getElementById('content-zh').classList.toggle('hidden', !isZh);
+        document.getElementById('content-en').classList.toggle('hidden', isZh);
+        document.getElementById('btn-zh').classList.toggle('active', isZh);
+        document.getElementById('btn-en').classList.toggle('active', !isZh);
+        document.documentElement.lang = isZh ? 'zh-CN' : 'en';
+    }
+    if (navigator.language && !navigator.language.toLowerCase().startsWith('zh')) {
+        setLang('en');
+    }
+</script>
+</body>
+</html>

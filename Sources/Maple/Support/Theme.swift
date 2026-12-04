@@ -11,7 +11,7 @@ enum Theme {
     static let paneGap: CGFloat = 1
     static let headerHeight: CGFloat = 30
     static let statusHeight: CGFloat = 20
-    static let rowHeight: CGFloat = 24
+    static let rowHeight: CGFloat = 20
     static let groupRowHeight: CGFloat = 21
     static let listIconSize: CGFloat = 16
     static let gridIconSize: CGFloat = 48

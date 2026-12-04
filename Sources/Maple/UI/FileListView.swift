@@ -28,13 +28,13 @@ final class FileListView: NSView {
     var onSwipeBack: (() -> Void)?
     var onSwipeForward: (() -> Void)?
 
-    static let trailingInset: CGFloat = 12
-    /// 单元格内图标相对展开三角右侧的间距：和访达一致（紧贴三角右侧约 4pt，彻底消除过宽空隙）
-    static let rowIconInset: CGFloat = 4
+    static var trailingInset: CGFloat { ViewLayoutMetrics.List.trailingInset }
+    /// 单元格内图标相对展开三角右侧的间距
+    static var rowIconInset: CGFloat { ViewLayoutMetrics.List.rowIconInset }
     /// 名称列单元格内部坐标：图标左沿
-    static var nameIconX: CGFloat { rowIconInset }
+    static var nameIconX: CGFloat { ViewLayoutMetrics.List.rowIconInset }
     /// 名称列单元格内部坐标：文件名左沿
-    static var nameTextX: CGFloat { nameIconX + Theme.listIconSize + 6 }
+    static var nameTextX: CGFloat { nameIconX + ViewLayoutMetrics.Row.defaultIconSize + ViewLayoutMetrics.Row.iconTextGap }
     /// 表头「名称」在列表坐标中的左沿（与访达一致）
     static var headerNameX: CGFloat { 12 }
     /// 名称列至少要留出的宽度
@@ -94,7 +94,7 @@ final class FileListView: NSView {
 
     func applyListSize(iconSize: CGFloat) {
         self.iconSize = iconSize
-        self.rowHeight = max(20, iconSize + 6)
+        self.rowHeight = ViewLayoutMetrics.List.rowHeight(for: iconSize)
         outline.rowHeight = self.rowHeight
         outline.reloadData()
     }
@@ -979,7 +979,7 @@ final class FileListView: NSView {
         case .name:
             let font = NSFont.systemFont(ofSize: 12.5)
             var maxW = Self.minNameWidth
-            let baseTextX = Self.nameIconX + iconSize + 6
+            let baseTextX = Self.nameIconX + iconSize + ViewLayoutMetrics.Row.textGap(for: iconSize)
             for row in 0..<rowCount {
                 guard let node = outline.item(atRow: row) as? FileNode else { continue }
                 let level = CGFloat(max(0, outline.level(forRow: row)))
@@ -2255,7 +2255,7 @@ private final class FileRowCell: NSTableCellView {
         icon.imageScaling = .scaleProportionallyDown
         icon.unregisterDraggedTypes()
 
-        title.font = .systemFont(ofSize: 12.5)
+        title.font = .systemFont(ofSize: 13)
         title.lineBreakMode = .byTruncatingMiddle
         title.isEditable = false
         title.isSelectable = false
@@ -2292,7 +2292,7 @@ private final class FileRowCell: NSTableCellView {
         let local = convert(pointInOutline, from: outline)
         guard local.y >= 0 && local.y <= bounds.height else { return false }
         // 严格匹配文件名文字实际渲染的区域（与访达一致：仅点击文件名文字本身才触发重命名，点击图标、同行空白处或其他列均不触发）
-        let font = title.font ?? .systemFont(ofSize: 12.5)
+        let font = title.font ?? .systemFont(ofSize: 13)
         let rawTextW = ceil((title.stringValue as NSString).size(withAttributes: [.font: font]).width) + 4
         let actualTextW = title.frame.width > 0 ? min(title.frame.width, rawTextW) : rawTextW
         let textMinX = title.frame.minX
@@ -2308,7 +2308,7 @@ private final class FileRowCell: NSTableCellView {
         let field = InlineRenameField(
             text: currentName,
             isDirectory: isDir,
-            font: title.font ?? .systemFont(ofSize: 12.5),
+            font: title.font ?? .systemFont(ofSize: 13),
             alignment: .left
         )
         self.renameField = field
@@ -2363,33 +2363,37 @@ private final class FileRowCell: NSTableCellView {
         let dx = convert(NSPoint.zero, to: owner.outlineView).x
 
         let iconSize = owner.iconSize
-        let nameIconX: CGFloat = FileListView.nameIconX
-        let nameTextX: CGFloat = nameIconX + iconSize + 6
+        let nameIconX: CGFloat = ViewLayoutMetrics.List.rowIconInset
+        let iconTextGap: CGFloat = ViewLayoutMetrics.Row.textGap(for: iconSize)
+        let nameTextX: CGFloat = nameIconX + iconSize + iconTextGap
 
+        let iconY = floor((rowHeight - iconSize) / 2)
         icon.frame = NSRect(x: nameIconX,
-                            y: (rowHeight - iconSize) / 2,
+                            y: iconY,
                             width: iconSize, height: iconSize)
         let nameRight = layout.nameRect.maxX - 8
-        let textHeight: CGFloat = 17
+        // 使用字体真实行高 + 光学微调，确保图标、文件名与右侧辅助列严格水平居中且共基线对齐访达
+        let textHeight: CGFloat = ceil(title.fittingSize.height)
+        let textY: CGFloat = (rowHeight - textHeight) / 2 + ViewLayoutMetrics.Row.textVerticalOffset
         let nameX = nameTextX
         let localNameRight = nameRight - dx
         let maxAvailableWidth = max(54, localNameRight - nameX + 2)
 
         if let field = renameField {
-            let font = field.font ?? .systemFont(ofSize: 12.5)
+            let font = field.font ?? .systemFont(ofSize: 13)
             let currentStr = (field.currentEditor() as? NSTextView)?.string ?? field.stringValue
             let textW = (currentStr as NSString).size(withAttributes: [.font: font]).width
             let editWidth = min(maxAvailableWidth, max(54, ceil(textW) + 20))
-            let editHeight: CGFloat = max(19, iconSize + 3)
+            let editHeight: CGFloat = max(textHeight + 3, iconSize + 3)
             let targetFrame = NSRect(x: nameX - 2,
-                                     y: (rowHeight - editHeight) / 2,
+                                     y: floor((rowHeight - editHeight) / 2),
                                      width: editWidth,
                                      height: editHeight)
             if field.frame != targetFrame {
                 field.frame = targetFrame
             }
             tagDotsView.isHidden = true
-            let titleTarget = NSRect(x: nameX, y: (rowHeight - textHeight) / 2, width: editWidth, height: textHeight)
+            let titleTarget = NSRect(x: nameX, y: textY, width: editWidth, height: textHeight)
             if title.frame != titleTarget {
                 title.frame = titleTarget
             }
@@ -2401,7 +2405,7 @@ private final class FileRowCell: NSTableCellView {
                 let tagX = localNameRight - dotsW
                 tagDotsView.isHidden = false
                 tagDotsView.frame = NSRect(x: tagX,
-                                           y: (rowHeight - 12) / 2,
+                                           y: floor((rowHeight - 12) / 2),
                                            width: dotsW, height: 12)
                 let titleRight = tagX - 6
                 titleWidth = max(20, titleRight - nameX)
@@ -2410,7 +2414,7 @@ private final class FileRowCell: NSTableCellView {
                 tagDotsView.isHidden = true
             }
             title.frame = NSRect(x: nameX,
-                                 y: (rowHeight - textHeight) / 2,
+                                 y: textY,
                                  width: titleWidth,
                                  height: textHeight)
         }
@@ -2422,12 +2426,12 @@ private final class FileRowCell: NSTableCellView {
             let rect = entry.rect.offsetBy(dx: -dx, dy: 0)
             if entry.column == .size {
                 label.alignment = .right
-                label.frame = NSRect(x: rect.minX, y: (rowHeight - 15) / 2,
-                                     width: max(0, rect.width - 6), height: 15)
+                label.frame = NSRect(x: rect.minX, y: textY,
+                                     width: max(0, rect.width - 6), height: textHeight)
             } else {
                 label.alignment = .left
-                label.frame = NSRect(x: rect.minX + 6, y: (rowHeight - 15) / 2,
-                                     width: max(0, rect.width - 10), height: 15)
+                label.frame = NSRect(x: rect.minX + 6, y: textY,
+                                     width: max(0, rect.width - 10), height: textHeight)
             }
         }
         for (column, label) in valueLabels where !shown.contains(column) {
@@ -2529,7 +2533,7 @@ private final class FileRowCell: NSTableCellView {
         }
         label.translatesAutoresizingMaskIntoConstraints = true
         label.autoresizingMask = []
-        label.font = .systemFont(ofSize: 11.5)
+        label.font = .systemFont(ofSize: 13)
         label.textColor = (backgroundStyle == .emphasized) ? NSColor.white.withAlphaComponent(0.85) : .secondaryLabelColor
         label.lineBreakMode = .byTruncatingTail
         addSubview(label)

@@ -567,9 +567,11 @@ final class SidebarView: NSView {
                 menu.addItem(openInOther)
             }
 
+            #if !APP_STORE
             let emptyTrash = NSMenuItem(title: "清倒废纸篓…".localized, action: #selector(emptyTrashClicked), keyEquivalent: "")
             emptyTrash.target = self
             menu.addItem(emptyTrash)
+            #endif
 
             menu.addItem(.separator())
 

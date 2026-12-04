@@ -2668,7 +2668,9 @@ final class PaneView: NSView, NSMenuDelegate {
         if hasSelection {
             if inTrash {
                 add(menu, "直接删除", #selector(deleteImmediately))
+                #if !APP_STORE
                 add(menu, "清倒废纸篓", #selector(emptyTrashAction))
+                #endif
                 menu.addItem(.separator())
             }
 
@@ -2789,8 +2791,10 @@ final class PaneView: NSView, NSMenuDelegate {
         } else {
             // 空白处右键
             if inTrash {
+                #if !APP_STORE
                 add(menu, "清倒废纸篓", #selector(emptyTrashAction))
                 menu.addItem(.separator())
+                #endif
             } else if tagName == nil {
                 add(menu, "新建文件夹", #selector(createFolder))
                 add(menu, "新建文件", #selector(createFile))

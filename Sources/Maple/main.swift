@@ -44,13 +44,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.activeController?.workspace.openInFocusedPane(url)
         }
 
+        #if APP_STORE
+        SandboxBookmarkManager.shared.restoreAllBookmarks()
+        #endif
+
         buildMenu()
         _ = createMainWindow(openURL: nil)
 
+        #if APP_STORE
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            SandboxBookmarkManager.shared.promptInitialAccessIfNeeded(window: self?.activeController?.window) { [weak self] in
+                self?.windowControllers.forEach {
+                    $0.sidebar.reload()
+                    $0.workspace.reloadAll()
+                }
+            }
+        }
+        #else
         // 启动 3 秒后后台静默检查一次新版本（仅当有新版时温和提示）
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
             UpdateChecker.shared.checkForUpdates(isUserInitiated: false)
         }
+        #endif
         FileSearchEngine.shared.loadIndex()
 
         // 确保在主运行循环完成启动阶段后，主窗口必定处于前台并可见
@@ -322,10 +337,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appMenu.addItem(withTitle: "关于 Maple".localized,
                         action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
                         keyEquivalent: "")
+        #if !APP_STORE
         let updateMenuItem = appMenu.addItem(withTitle: "检查更新…".localized,
                                              action: #selector(checkForUpdatesAction),
                                              keyEquivalent: "")
         updateMenuItem.target = self
+        #endif
         appMenu.addItem(.separator())
         add(appMenu, "设置与权限管理…", #selector(showSettingsAction), ",", [.command])
         appMenu.addItem(.separator())
@@ -652,9 +669,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsController?.show(relativeTo: activeController?.window, categoryId: category)
     }
 
+    #if !APP_STORE
     @objc private func checkForUpdatesAction() {
         UpdateChecker.shared.checkForUpdates(isUserInitiated: true)
     }
+    #endif
 
     @objc private func connectServerAction() {
         showConnectServerWindow(initialEntry: nil)
@@ -697,6 +716,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 // MARK: - 启动
 
 let app = NSApplication.shared
+// 通过 `swift run Maple` 直接运行裸可执行文件（无 .app 包与 Info.plist）时，
+// macOS 默认激活策略为 .prohibited，会导致窗口无法调整大小、Popover 无法弹出与菜单栏缺失。
+app.setActivationPolicy(.regular)
 let delegate = AppDelegate()
 app.delegate = delegate
 app.run()
