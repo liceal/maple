@@ -221,7 +221,7 @@ final class ServerConnectWindowController: NSObject, NSWindowDelegate, NSTableVi
         browseNetButton.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(browseNetButton)
 
-        testButton.title = "测试连接".localized.localized
+        testButton.title = "测试连接".localized
         testButton.bezelStyle = .rounded
         testButton.toolTip = "测试目标服务器主机与协议端口是否可连通".localized
         testButton.translatesAutoresizingMaskIntoConstraints = false
@@ -305,22 +305,21 @@ final class ServerConnectWindowController: NSObject, NSWindowDelegate, NSTableVi
             statusLabel.heightAnchor.constraint(equalToConstant: 18),
 
             removeButton.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
-            removeButton.centerYAnchor.constraint(equalTo: connectButton.centerYAnchor),
 
-            browseNetButton.leadingAnchor.constraint(equalTo: removeButton.trailingAnchor, constant: 8),
-            browseNetButton.centerYAnchor.constraint(equalTo: connectButton.centerYAnchor),
+            browseNetButton.leadingAnchor.constraint(equalToSystemSpacingAfter: removeButton.trailingAnchor, multiplier: 1.0),
+            browseNetButton.firstBaselineAnchor.constraint(equalTo: connectButton.firstBaselineAnchor),
+            removeButton.firstBaselineAnchor.constraint(equalTo: connectButton.firstBaselineAnchor),
 
-            testButton.trailingAnchor.constraint(equalTo: cancelButton.leadingAnchor, constant: -8),
-            testButton.centerYAnchor.constraint(equalTo: connectButton.centerYAnchor),
-            testButton.widthAnchor.constraint(equalToConstant: 80),
+            cancelButton.leadingAnchor.constraint(equalToSystemSpacingAfter: testButton.trailingAnchor, multiplier: 1.0),
+            testButton.firstBaselineAnchor.constraint(equalTo: connectButton.firstBaselineAnchor),
 
-            cancelButton.trailingAnchor.constraint(equalTo: connectButton.leadingAnchor, constant: -8),
-            cancelButton.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -16),
-            cancelButton.widthAnchor.constraint(equalToConstant: 68),
+            connectButton.leadingAnchor.constraint(equalToSystemSpacingAfter: cancelButton.trailingAnchor, multiplier: 1.0),
+            cancelButton.firstBaselineAnchor.constraint(equalTo: connectButton.firstBaselineAnchor),
+            cancelButton.widthAnchor.constraint(equalTo: connectButton.widthAnchor),
+            connectButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 72),
 
             connectButton.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
-            connectButton.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -16),
-            connectButton.widthAnchor.constraint(equalToConstant: 78)
+            connectButton.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20)
         ])
 
         self.window = win

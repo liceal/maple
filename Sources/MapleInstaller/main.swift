@@ -522,7 +522,8 @@ final class InstallerStageView: NSView {
             if let source = sourceAppURL {
                 do {
                     // 若 Maple 当前正在运行，先终止旧进程，避免文件占用导致替换失败
-                    let runningApps = NSRunningApplication.runningApplications(withBundleIdentifier: "com.workbuddy.maple")
+                    let runningApps = NSRunningApplication.runningApplications(withBundleIdentifier: "com.liceal.maple")
+                        + NSRunningApplication.runningApplications(withBundleIdentifier: "com.workbuddy.maple")
                         + NSRunningApplication.runningApplications(withBundleIdentifier: "com.workbuddy.qspacelite")
                     for app in runningApps {
                         app.terminate()

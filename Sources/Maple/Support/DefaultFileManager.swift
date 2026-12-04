@@ -4,7 +4,7 @@ import AppKit
 
 /// 默认文件管理器（Launch Services）管理与状态检测辅助类
 enum DefaultFileManager {
-    static let mapleBundleId = "com.workbuddy.maple"
+    static let mapleBundleId = "com.liceal.maple"
     static let finderBundleId = "com.apple.finder"
 
     /// 当前系统 `public.folder` 的默认打开应用 Bundle Identifier

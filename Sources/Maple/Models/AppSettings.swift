@@ -93,17 +93,29 @@ enum SidebarCategory: String, CaseIterable {
         }
     }
 
-    /// 分区彩色图标风格下，每个大模块对应的专属图标着色（对齐访达并按大模块区分）
+    /// 分区彩色图标风格下，每个大模块对应的专属图标着色（像素级对齐系统访达，自动适配浅/深色模式）
     var iconTintColor: NSColor {
         switch self {
         case .favorites:
-            return .systemBlue
+            // 访达浅色实测 #005EF0，深色自动回落系统蓝
+            return NSColor(name: nil) { appearance in
+                let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                return isDark ? .systemBlue : NSColor(srgbRed: 0x00 / 255.0, green: 0x5E / 255.0, blue: 0xF0 / 255.0, alpha: 1.0)
+            }
         case .icloud:
-            return NSColor(calibratedRed: 0.0, green: 0.62, blue: 0.73, alpha: 1.0)
-        case .locations:
-            return .systemIndigo
-        case .servers:
-            return .systemOrange
+            // 访达浅色实测 #0093AA，深色提亮为 #2BB7CE
+            return NSColor(name: nil) { appearance in
+                let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                return isDark
+                    ? NSColor(srgbRed: 0x2B / 255.0, green: 0xB7 / 255.0, blue: 0xCE / 255.0, alpha: 1.0)
+                    : NSColor(srgbRed: 0x00 / 255.0, green: 0x93 / 255.0, blue: 0xAA / 255.0, alpha: 1.0)
+            }
+        case .locations, .servers:
+            // 访达浅色实测 #656565（Macintosh HD / 网络等），深色自动走 secondaryLabelColor
+            return NSColor(name: nil) { appearance in
+                let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                return isDark ? .secondaryLabelColor : NSColor(srgbRed: 0x65 / 255.0, green: 0x65 / 255.0, blue: 0x65 / 255.0, alpha: 1.0)
+            }
         case .tags:
             return .secondaryLabelColor
         }
@@ -161,10 +173,13 @@ struct ServerEntry: Codable, Equatable {
 enum AppSettings {
     private static let store: UserDefaults = {
         let s = UserDefaults.standard
-        let migrationKey = "__migrated_from_qspacelite_v1"
-        if !s.bool(forKey: migrationKey) {
-            s.set(true, forKey: migrationKey)
-            if let legacy = UserDefaults(suiteName: "com.workbuddy.qspacelite") {
+        let legacyMigrations: [(flag: String, suite: String)] = [
+            ("__migrated_from_workbuddy_maple_v1", "com.workbuddy.maple"),
+            ("__migrated_from_qspacelite_v1", "com.workbuddy.qspacelite")
+        ]
+        for item in legacyMigrations where !s.bool(forKey: item.flag) {
+            s.set(true, forKey: item.flag)
+            if let legacy = UserDefaults(suiteName: item.suite) {
                 let dict = legacy.dictionaryRepresentation()
                 for (key, val) in dict {
                     if s.object(forKey: key) == nil {

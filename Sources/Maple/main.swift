@@ -458,7 +458,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func handleOpenTerminalSettingsRequested() {
-        showSettings(category: "general")
+        showSettings(category: SettingsCategory.general.rawValue)
     }
 
     /// ⌥⌘1–4 给最常用的四种布局，其余布局只能从菜单或工具条图标条里选。

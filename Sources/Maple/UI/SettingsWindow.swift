@@ -1,6 +1,18 @@
 import AppKit
 
 /// 设置与权限管理窗口控制器（匹配 原生设置界面布局，支持分类侧边栏与多面板切换）。
+/// 设置窗口分类枚举（强类型，避免各入口硬编码字符串跳错页）。
+enum SettingsCategory: String {
+    case general
+    case habits
+    case permissions
+    case search
+    case contextMenu
+    case newFile
+    case shortcuts
+    case about
+}
+
 final class SettingsWindowController: NSObject, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate {
 
     var onSettingsChanged: (() -> Void)?
@@ -164,6 +176,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTableViewDat
 
         if let categoryId, let idx = categories.firstIndex(where: { $0.id == categoryId }) {
             sidebarTable.selectRowIndexes(IndexSet(integer: idx), byExtendingSelection: false)
+            sidebarTable.scrollRowToVisible(idx)
             showCategory(id: categoryId)
         }
 
@@ -205,7 +218,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTableViewDat
         sidebarScroll.drawsBackground = false
         sidebarScroll.backgroundColor = .clear
         sidebarScroll.scrollerStyle = .overlay
-        sidebarScroll.verticalScroller = SubtleScroller()
+        sidebarScroll.verticalScroller = OverlayScroller(tone: .sidebar)
         sidebarContainer.addSubview(sidebarScroll)
 
         let table = NSTableView()
@@ -774,12 +787,18 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTableViewDat
     // MARK: - 5. 快捷键面板
 
     private func buildShortcutsPanelView() -> NSView {
-        let scroll = NSScrollView()
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.drawsBackground = false
+        final class FlippedDocumentView: NSView {
+            override var isFlipped: Bool { true }
+        }
 
-        let content = NSView()
+        let scroll = OverlayScrollView()
+        scroll.scrollerTone = .sidebar
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = false
+        scroll.drawsBackground = false
+        scroll.borderType = .noBorder
+
+        let content = FlippedDocumentView()
         content.translatesAutoresizingMaskIntoConstraints = false
         scroll.documentView = content
 
@@ -790,60 +809,118 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTableViewDat
         stack.spacing = 14
         content.addSubview(stack)
 
-        let section = makeCardSection(title: "Maple 核心快捷键一览".localized, subtitle: "支持标准 macOS 快捷键及 Windows 习惯键位。".localized)
-
-        let shortcuts: [(key: String, desc: String)] = [
-            ("⌘N", "新建主窗口".localized),
-            ("⌘W", "关闭当前窗口（后台保持运行）".localized),
-            ("⌘Q", "彻底退出 Maple".localized),
-            ("⌘F", "打开全局秒级搜索".localized),
-            ("⌘[ / ⌘← / 鼠标侧键", "后退至上一级历史".localized),
-            ("⌘] / ⌘→ / 鼠标侧键", "前进至下一级历史".localized),
-            ("⌘1 / ⌘2 / ⌘3", "切换 列表 / 图标 / 分栏 视图".localized),
-            ("⌘⇧.", "显示 / 隐藏隐藏文件".localized),
-            ("⇧⌘P", "显示 / 隐藏右侧预览窗格".localized),
-            ("⌘⌫", "将选中项移至废纸篓".localized),
-            ("⌥⌘C", "拷贝选中文件完整路径".localized),
-            ("⌥⌘T", "在终端中打开当前目录".localized),
-            ("⇧⌘R", "在系统访达中定位并显示".localized),
-            ("Ctrl+Z", "文本撤销（Windows 习惯）".localized),
-            ("Ctrl+⇧+Z", "文本重做（Windows 习惯）".localized)
+        let groups: [(title: String, subtitle: String, items: [(key: String, desc: String)])] = [
+            (
+                "文件与编辑".localized,
+                "对齐访达文件管理与撤销习惯，兼顾 Windows 常用键位。".localized,
+                [
+                    ("⇧⌘N", "新建文件夹".localized),
+                    ("⌘D", "制作所选项目副本".localized),
+                    ("⌘⌫", "将选中项移至废纸篓".localized),
+                    ("⌥⌘⌫", "立即永久删除选中项".localized),
+                    ("⌘Z / Ctrl+Z", "撤销文件操作或文本编辑".localized),
+                    ("⇧⌘Z / Ctrl+⇧+Z", "重做文件操作或文本编辑".localized),
+                    ("⌘I", "显示选中项目简介".localized),
+                    ("⌥⌘C", "拷贝选中文件完整路径".localized),
+                    ("⌥⌘T", "在终端中打开当前目录".localized),
+                    ("⇧⌘R", "在系统访达中定位并显示".localized)
+                ]
+            ),
+            (
+                "导航与搜索".localized,
+                "快速定位目录、历史跳转与远程服务器连接。".localized,
+                [
+                    ("⌘F", "在当前位置搜索".localized),
+                    ("⇧⌘F", "打开全局秒级搜索".localized),
+                    ("⌘L / Tab", "编辑地址栏路径（支持 Tab 自动补全）".localized),
+                    ("⌘↑", "返回上一层文件夹".localized),
+                    ("⌘[ / ⌘← / 鼠标侧键", "后退至上一级历史".localized),
+                    ("⌘] / ⌘→ / 鼠标侧键", "前进至下一级历史".localized),
+                    ("⌘R", "刷新当前目录".localized),
+                    ("⌘K", "连接远程服务器".localized)
+                ]
+            ),
+            (
+                "视图与窗口".localized,
+                "四视图、预览窗格与多窗格布局一键切换。".localized,
+                [
+                    ("⌘1 / ⌘2 / ⌘3 / ⌘4", "切换 列表 / 图标 / 分栏 / 画廊 视图".localized),
+                    ("Space", "快速预览选中文件（Quick Look）".localized),
+                    ("⇧⌘P", "显示 / 隐藏右侧预览窗格".localized),
+                    ("⇧⌘.", "显示 / 隐藏隐藏文件".localized),
+                    ("⌥⌘S", "显示 / 隐藏左侧边栏".localized),
+                    ("⌘J", "查看显示选项".localized),
+                    ("⌥⌘1 / 2 / 3 / 4", "切换 单窗 / 双栏 / 上下 / 四宫格 布局".localized),
+                    ("⌘N / ⌘W / ⌘Q", "新建窗口 / 关闭窗口 / 退出 Maple".localized)
+                ]
+            )
         ]
 
-        for s in shortcuts {
-            let row = NSStackView()
-            row.orientation = .horizontal
-            row.alignment = .centerY
-            row.spacing = 16
+        var sectionContainers: [NSView] = []
+        for group in groups {
+            let section = makeCardSection(title: group.title, subtitle: group.subtitle)
+            section.contentStack.spacing = 0
 
-            let kLabel = NSTextField(labelWithString: s.key)
-            kLabel.font = .monospacedSystemFont(ofSize: 12, weight: .bold)
-            kLabel.textColor = .controlAccentColor
-            kLabel.widthAnchor.constraint(equalToConstant: 120).isActive = true
+            for (idx, item) in group.items.enumerated() {
+                if idx > 0 {
+                    let sep = NSView()
+                    sep.translatesAutoresizingMaskIntoConstraints = false
+                    sep.wantsLayer = true
+                    sep.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.35).cgColor
+                    section.contentStack.addArrangedSubview(sep)
+                    NSLayoutConstraint.activate([
+                        sep.heightAnchor.constraint(equalToConstant: 1),
+                        sep.widthAnchor.constraint(equalTo: section.contentStack.widthAnchor)
+                    ])
+                }
 
-            let dLabel = NSTextField(labelWithString: s.desc.localized)
-            dLabel.font = .systemFont(ofSize: 12.5)
-            dLabel.textColor = .labelColor
+                let row = NSView()
+                row.translatesAutoresizingMaskIntoConstraints = false
 
-            row.addArrangedSubview(kLabel)
-            row.addArrangedSubview(dLabel)
-            section.contentStack.addArrangedSubview(row)
+                let kLabel = NSTextField(labelWithString: item.key)
+                kLabel.translatesAutoresizingMaskIntoConstraints = false
+                kLabel.font = .monospacedSystemFont(ofSize: 13, weight: .semibold)
+                kLabel.textColor = .controlAccentColor
+
+                let dLabel = NSTextField(labelWithString: item.desc)
+                dLabel.translatesAutoresizingMaskIntoConstraints = false
+                dLabel.font = .systemFont(ofSize: 13)
+                dLabel.textColor = .labelColor
+                dLabel.lineBreakMode = .byTruncatingTail
+
+                row.addSubview(kLabel)
+                row.addSubview(dLabel)
+                section.contentStack.addArrangedSubview(row)
+
+                NSLayoutConstraint.activate([
+                    row.heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
+                    row.widthAnchor.constraint(equalTo: section.contentStack.widthAnchor),
+
+                    kLabel.leadingAnchor.constraint(equalTo: row.leadingAnchor),
+                    kLabel.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+                    kLabel.widthAnchor.constraint(equalToConstant: 170),
+
+                    dLabel.leadingAnchor.constraint(equalTo: kLabel.trailingAnchor, constant: 14),
+                    dLabel.trailingAnchor.constraint(lessThanOrEqualTo: row.trailingAnchor),
+                    dLabel.centerYAnchor.constraint(equalTo: row.centerYAnchor)
+                ])
+            }
+
+            stack.addArrangedSubview(section.container)
+            sectionContainers.append(section.container)
         }
 
-        stack.addArrangedSubview(section.container)
-
-        NSLayoutConstraint.activate([
-            content.topAnchor.constraint(equalTo: scroll.topAnchor),
-            content.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
-            content.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
-            content.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
-            content.widthAnchor.constraint(equalTo: scroll.widthAnchor),
-
+        var constraints: [NSLayoutConstraint] = [
+            content.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
             stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 18),
             stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
             stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
-            section.container.widthAnchor.constraint(equalTo: stack.widthAnchor)
-        ])
+            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20)
+        ]
+        for container in sectionContainers {
+            constraints.append(container.widthAnchor.constraint(equalTo: stack.widthAnchor))
+        }
+        NSLayoutConstraint.activate(constraints)
         return scroll
     }
 
@@ -1185,6 +1262,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTableViewDat
 
     private func resetTCC(service: String) {
         var bundleIDs: Set<String> = [
+            "com.liceal.maple",
             "com.maple.app",
             "com.workbuddy.maple",
             "com.workbuddy.qspacelite",
@@ -1527,23 +1605,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTableViewDat
         AppSettings.listRowHeight = val
         rowHeightValueLabel.stringValue = "\(Int(val)) pt"
         onRowHeightChanged?(val)
-    }
-}
-
-// MARK: - 透明滚动条
-
-private final class SubtleScroller: NSScroller {
-    override class var isCompatibleWithOverlayScrollers: Bool {
-        true
-    }
-
-    override func drawKnobSlot(in slotRect: NSRect, highlight flag: Bool) {
-        // 不绘制槽与轨道底色，实现融入背景
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        // 仅绘制滑块，不绘制任何背景
-        drawKnob()
     }
 }
 

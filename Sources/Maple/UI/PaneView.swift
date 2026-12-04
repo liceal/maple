@@ -235,6 +235,23 @@ final class PaneView: NSView, NSMenuDelegate {
         return btn
     }()
     private let emptyLabel = NSTextField(labelWithString: "文件夹为空".localized)
+    private lazy var trashPermissionActionsStack: NSStackView = {
+        let openSettingsBtn = NSButton(title: "打开系统设置".localized, target: self, action: #selector(openTrashPrivacySettings))
+        openSettingsBtn.bezelStyle = .rounded
+        openSettingsBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        let reloadBtn = NSButton(title: "重新加载".localized, target: self, action: #selector(reloadTrashAction))
+        reloadBtn.bezelStyle = .rounded
+        reloadBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        let stack = NSStackView(views: [openSettingsBtn, reloadBtn])
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.orientation = .horizontal
+        stack.alignment = .firstBaseline
+        stack.spacing = 10
+        stack.isHidden = true
+        return stack
+    }()
     private let listView = FileListView()
     private let iconView = FileIconView()
     private let galleryView = FileGalleryView()
@@ -421,10 +438,12 @@ final class PaneView: NSView, NSMenuDelegate {
         content.addSubview(columnView)
 
         emptyLabel.translatesAutoresizingMaskIntoConstraints = false
-        emptyLabel.font = .systemFont(ofSize: 12)
-        emptyLabel.textColor = .tertiaryLabelColor
+        emptyLabel.font = .systemFont(ofSize: 12.5)
+        emptyLabel.textColor = .secondaryLabelColor
+        emptyLabel.alignment = .center
         emptyLabel.isHidden = true
         content.addSubview(emptyLabel)
+        content.addSubview(trashPermissionActionsStack)
 
         let colLeadingToContent = columnView.leadingAnchor.constraint(equalTo: content.leadingAnchor)
         let colLeadingToAllTags = columnView.leadingAnchor.constraint(equalTo: allTagsColumn.trailingAnchor)
@@ -438,7 +457,9 @@ final class PaneView: NSView, NSMenuDelegate {
             columnView.trailingAnchor.constraint(equalTo: content.trailingAnchor),
 
             emptyLabel.centerXAnchor.constraint(equalTo: listAndIconContainer.centerXAnchor),
-            emptyLabel.centerYAnchor.constraint(equalTo: listAndIconContainer.centerYAnchor)
+            emptyLabel.centerYAnchor.constraint(equalTo: listAndIconContainer.centerYAnchor, constant: -10),
+            trashPermissionActionsStack.centerXAnchor.constraint(equalTo: emptyLabel.centerXAnchor),
+            trashPermissionActionsStack.topAnchor.constraint(equalTo: emptyLabel.bottomAnchor, constant: 12)
         ])
 
         // 3. 列表/图标模式下的右侧预览窗格与可拖动分割线
@@ -758,12 +779,14 @@ final class PaneView: NSView, NSMenuDelegate {
     func reload() {
         if isCleared {
             items = []
+            trashPermissionActionsStack.isHidden = true
             applyOrganization()
             updateDirectoryWatcher()
             return
         }
         if let tagName {
             emptyLabel.isHidden = false
+            trashPermissionActionsStack.isHidden = true
             runTagSearch(tagName)
             updateDirectoryWatcher()
             return
@@ -775,9 +798,11 @@ final class PaneView: NSView, NSMenuDelegate {
         pathBar.invalidateFolderCache()
         refreshPathBar()
         if items.isEmpty {
+            var showTrashActions = false
             if FileItem.isTrash(url: currentURL) {
                 if !FileItem.checkTrashPermission() {
                     emptyLabel.stringValue = "未能读取废纸篓内容\n请在「系统设置」>「隐私与安全性」授予 Maple 权限".localized
+                    showTrashActions = true
                     promptTrashPermissionIfNeeded()
                 } else {
                     emptyLabel.stringValue = "废纸篓为空".localized
@@ -786,8 +811,10 @@ final class PaneView: NSView, NSMenuDelegate {
                 emptyLabel.stringValue = "文件夹为空".localized
             }
             emptyLabel.isHidden = false
+            trashPermissionActionsStack.isHidden = !showTrashActions
         } else {
             emptyLabel.isHidden = true
+            trashPermissionActionsStack.isHidden = true
         }
         updateNavigationButtons()
         updateStatus()
@@ -814,6 +841,16 @@ final class PaneView: NSView, NSMenuDelegate {
     }
 
     private static var hasPromptedTrashAlert = false
+
+    @objc private func openTrashPrivacySettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    @objc private func reloadTrashAction() {
+        reload()
+    }
 
     private func promptTrashPermissionIfNeeded() {
         guard !Self.hasPromptedTrashAlert else { return }

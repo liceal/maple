@@ -8,12 +8,13 @@ public final class UpdateChecker: NSObject {
         if let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, !ver.isEmpty {
             return ver
         }
-        return "1.1.7"
+        return "1.1.8"
     }
 
     private let repoOwner = "liceal"
     private let repoName = "maple"
 
+    private var activePromptController: UpdatePromptWindowController?
     private var activeProgressController: OnlineUpdateProgressController?
 
     private override init() {
@@ -135,27 +136,29 @@ public final class UpdateChecker: NSObject {
     }
 
     private func showNewVersionAlert(newVersion: String, currentVersion: String, notes: String, dmgURL: URL?, htmlUrl: String) {
-        let alert = NSAlert()
-        alert.messageText = String(format: "发现新版本 Maple v%@ 🍁".localized, newVersion)
-        
-        let trimmedNotes = notes.count > 300 ? String(notes.prefix(300)) + "\n..." : notes
-        alert.informativeText = "\("当前版本：".localized)v\(currentVersion)\n\("最新版本：".localized)v\(newVersion)\n\n\("更新说明：".localized)\n\(trimmedNotes)"
-        alert.alertStyle = .informational
-        alert.addButton(withTitle: "在线更新".localized)
-        alert.addButton(withTitle: "稍后提示".localized)
-
-        if let appIcon = NSApp.applicationIconImage {
-            alert.icon = appIcon
+        if let existing = activePromptController {
+            existing.bringToFront()
+            return
         }
 
-        let resp = alert.runModal()
-        if resp == .alertFirstButtonReturn {
-            if let dmgURL {
-                self.startOnlineUpdate(newVersion: newVersion, dmgURL: dmgURL, fallbackURL: htmlUrl)
-            } else if let url = URL(string: htmlUrl) {
-                NSWorkspace.shared.open(url)
+        let prompt = UpdatePromptWindowController(
+            newVersion: newVersion,
+            currentVersion: currentVersion,
+            notes: notes,
+            onUpdate: { [weak self] in
+                self?.activePromptController = nil
+                if let dmgURL {
+                    self?.startOnlineUpdate(newVersion: newVersion, dmgURL: dmgURL, fallbackURL: htmlUrl)
+                } else if let url = URL(string: htmlUrl) {
+                    NSWorkspace.shared.open(url)
+                }
+            },
+            onDismiss: { [weak self] in
+                self?.activePromptController = nil
             }
-        }
+        )
+        activePromptController = prompt
+        prompt.show()
     }
 
     public func startOnlineUpdate(newVersion: String, dmgURL: URL, fallbackURL: String) {
@@ -185,6 +188,295 @@ public final class UpdateChecker: NSObject {
         alert.alertStyle = .warning
         alert.addButton(withTitle: "好")
         alert.runModal()
+    }
+}
+
+// MARK: - 原生非阻塞新版本提示窗口（支持 120Hz 触摸板跟手滚动与极简 Markdown 渲染）
+
+private final class UpdatePromptWindowController: NSObject, NSWindowDelegate {
+
+    private final class FlippedContentView: NSView {
+        override var isFlipped: Bool { true }
+    }
+
+    private let newVersion: String
+    private let currentVersion: String
+    private let notes: String
+    private let onUpdate: () -> Void
+    private let onDismiss: () -> Void
+
+    private var window: NSWindow?
+    private var didFinish = false
+
+    init(newVersion: String,
+         currentVersion: String,
+         notes: String,
+         onUpdate: @escaping () -> Void,
+         onDismiss: @escaping () -> Void) {
+        self.newVersion = newVersion
+        self.currentVersion = currentVersion
+        self.notes = notes
+        self.onUpdate = onUpdate
+        self.onDismiss = onDismiss
+        super.init()
+    }
+
+    func show() {
+        let win = buildWindow()
+        self.window = win
+        win.center()
+        win.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func bringToFront() {
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func buildWindow() -> NSWindow {
+        let winWidth: CGFloat = 460
+        let pad: CGFloat = 20
+        let iconSize: CGFloat = 52
+        let bodyMaxHeight: CGFloat = 230
+        let scrollerGutter: CGFloat = 14
+
+        let trimmedNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        let scrollWidth = winWidth - pad * 2
+        let textWidth = scrollWidth - scrollerGutter
+
+        // 预先构建并测量无框 Markdown 内容高度，滚动期间零重排
+        var scrollView: OverlayScrollView?
+        var bodyHeight: CGFloat = 0
+        if !trimmedNotes.isEmpty {
+            let attributed = Self.renderMarkdown(trimmedNotes)
+            let label = NSTextField(labelWithAttributedString: attributed)
+            label.isEditable = false
+            label.isSelectable = true
+            label.isBordered = false
+            label.drawsBackground = false
+            label.usesSingleLineMode = false
+            label.lineBreakMode = .byWordWrapping
+            label.maximumNumberOfLines = 0
+            label.preferredMaxLayoutWidth = textWidth
+            label.wantsLayer = true
+
+            let fitted = label.sizeThatFits(NSSize(width: textWidth, height: .greatestFiniteMagnitude))
+            let docHeight = max(ceil(fitted.height) + 4, 20)
+            bodyHeight = min(docHeight, bodyMaxHeight)
+
+            let docView = FlippedContentView(frame: NSRect(x: 0, y: 0, width: scrollWidth, height: docHeight))
+            docView.wantsLayer = true
+            label.frame = NSRect(x: 0, y: 0, width: textWidth, height: docHeight)
+            docView.addSubview(label)
+
+            let sv = OverlayScrollView(frame: NSRect(x: 0, y: 0, width: scrollWidth, height: bodyHeight))
+            sv.scrollerTone = .sidebar
+            sv.translatesAutoresizingMaskIntoConstraints = false
+            sv.drawsBackground = false
+            sv.borderType = NSBorderType.noBorder
+            sv.hasVerticalScroller = docHeight > bodyMaxHeight
+            sv.hasHorizontalScroller = false
+            sv.verticalScrollElasticity = .automatic
+            sv.documentView = docView
+            docView.scroll(NSPoint.zero)
+            scrollView = sv
+        }
+
+        let win = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: winWidth, height: 200),
+            styleMask: [.titled, .closable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        win.titleVisibility = .hidden
+        win.titlebarAppearsTransparent = true
+        win.isMovableByWindowBackground = true
+        win.isReleasedWhenClosed = false
+        win.standardWindowButton(.closeButton)?.isHidden = true
+        win.standardWindowButton(.miniaturizeButton)?.isHidden = true
+        win.standardWindowButton(.zoomButton)?.isHidden = true
+        win.delegate = self
+
+        let root = NSView()
+        root.translatesAutoresizingMaskIntoConstraints = false
+        win.contentView = root
+
+        // 1. 顶部：App 图标 + 标题 + 版本对比（Auto Layout 自适应当前系统字体度量）
+        let iconView = NSImageView()
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.imageScaling = .scaleProportionallyUpOrDown
+        iconView.image = NSApp.applicationIconImage
+
+        let titleLabel = NSTextField(labelWithString: String(format: "发现新版本 Maple v%@ 🍁".localized, newVersion))
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.font = .systemFont(ofSize: 15, weight: .bold)
+        titleLabel.textColor = .labelColor
+
+        let versionLabel = NSTextField(labelWithString: "\("当前版本：".localized)v\(currentVersion)  →  \("最新版本：".localized)v\(newVersion)")
+        versionLabel.translatesAutoresizingMaskIntoConstraints = false
+        versionLabel.font = .systemFont(ofSize: 12)
+        versionLabel.textColor = .secondaryLabelColor
+
+        let headerTextStack = NSStackView(views: [titleLabel, versionLabel])
+        headerTextStack.translatesAutoresizingMaskIntoConstraints = false
+        headerTextStack.orientation = .vertical
+        headerTextStack.alignment = .leading
+        headerTextStack.spacing = 4
+
+        let headerRow = NSStackView(views: [iconView, headerTextStack])
+        headerRow.translatesAutoresizingMaskIntoConstraints = false
+        headerRow.orientation = .horizontal
+        headerRow.alignment = .centerY
+        headerRow.spacing = 14
+        root.addSubview(headerRow)
+
+        // 2. 底部按钮区：完全交给当前 macOS 版本的 NSButton 固有尺寸与系统语义间距 API
+        let laterButton = NSButton(title: "稍后提示".localized, target: self, action: #selector(handleDismiss))
+        laterButton.translatesAutoresizingMaskIntoConstraints = false
+        laterButton.bezelStyle = .rounded
+        laterButton.keyEquivalent = "\u{1b}"
+
+        let updateButton = NSButton(title: "在线更新".localized, target: self, action: #selector(handleUpdate))
+        updateButton.translatesAutoresizingMaskIntoConstraints = false
+        updateButton.bezelStyle = .rounded
+        updateButton.keyEquivalent = "\r"
+
+        root.addSubview(laterButton)
+        root.addSubview(updateButton)
+
+        var constraints: [NSLayoutConstraint] = [
+            root.widthAnchor.constraint(equalToConstant: winWidth),
+
+            iconView.widthAnchor.constraint(equalToConstant: iconSize),
+            iconView.heightAnchor.constraint(equalToConstant: iconSize),
+
+            headerRow.topAnchor.constraint(equalTo: root.topAnchor, constant: pad),
+            headerRow.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: pad),
+            headerRow.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -pad),
+
+            // 按钮按当前系统版本自动等宽、使用系统官方标准间距与基线对齐
+            laterButton.widthAnchor.constraint(equalTo: updateButton.widthAnchor),
+            updateButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 72),
+            updateButton.leadingAnchor.constraint(equalToSystemSpacingAfter: laterButton.trailingAnchor, multiplier: 1.0),
+            laterButton.firstBaselineAnchor.constraint(equalTo: updateButton.firstBaselineAnchor),
+            updateButton.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -pad),
+            updateButton.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -pad)
+        ]
+
+        if let sv = scrollView {
+            root.addSubview(sv)
+            constraints.append(contentsOf: [
+                sv.topAnchor.constraint(equalTo: headerRow.bottomAnchor, constant: 14),
+                sv.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: pad),
+                sv.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -pad),
+                sv.heightAnchor.constraint(equalToConstant: bodyHeight),
+                updateButton.topAnchor.constraint(equalToSystemSpacingBelow: sv.bottomAnchor, multiplier: 1.5)
+            ])
+        } else {
+            constraints.append(
+                updateButton.topAnchor.constraint(equalToSystemSpacingBelow: headerRow.bottomAnchor, multiplier: 1.5)
+            )
+        }
+
+        NSLayoutConstraint.activate(constraints)
+        root.layoutSubtreeIfNeeded()
+        win.setContentSize(root.fittingSize)
+        return win
+    }
+
+    @objc private func handleUpdate() {
+        guard !didFinish else { return }
+        didFinish = true
+        window?.close()
+        window = nil
+        onUpdate()
+    }
+
+    @objc private func handleDismiss() {
+        guard !didFinish else { return }
+        didFinish = true
+        window?.close()
+        window = nil
+        onDismiss()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard !didFinish else { return }
+        didFinish = true
+        window = nil
+        onDismiss()
+    }
+
+    /// 极简快速 Markdown → `NSAttributedString`（系统原生解析，自动适配浅/深色模式）。
+    private static func renderMarkdown(_ markdown: String) -> NSAttributedString {
+        let result = NSMutableAttributedString()
+        let baseFont = NSFont.systemFont(ofSize: 12.5)
+        let boldFont = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+        let codeFont = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
+        let headingFont = NSFont.systemFont(ofSize: 13.5, weight: .semibold)
+        let lines = markdown.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+
+        for (index, rawLine) in lines.enumerated() {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            let isLast = (index == lines.count - 1)
+            let suffix = isLast ? "" : "\n"
+
+            if trimmed.isEmpty {
+                result.append(NSAttributedString(string: suffix, attributes: [.font: NSFont.systemFont(ofSize: 6)]))
+                continue
+            }
+
+            let isHeading = trimmed.hasPrefix("#")
+            var content = trimmed
+            if isHeading {
+                content = String(trimmed.drop(while: { $0 == "#" || $0 == " " }))
+            } else if content.hasPrefix("- ") || content.hasPrefix("* ") {
+                content = "• " + content.dropFirst(2)
+            }
+
+            let para = NSMutableParagraphStyle()
+            para.lineSpacing = 3
+            para.paragraphSpacing = isHeading ? 6 : 4
+            if !isHeading && content.hasPrefix("• ") {
+                para.headIndent = 12
+                para.firstLineHeadIndent = 0
+            }
+
+            let lineAttr: NSMutableAttributedString
+            if #available(macOS 12.0, *),
+               let parsed = try? AttributedString(markdown: content, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
+                lineAttr = NSMutableAttributedString(attributedString: NSAttributedString(parsed))
+            } else {
+                lineAttr = NSMutableAttributedString(string: content)
+            }
+
+            let fullRange = NSRange(location: 0, length: lineAttr.length)
+            lineAttr.addAttribute(.foregroundColor, value: NSColor.labelColor, range: fullRange)
+            lineAttr.addAttribute(.paragraphStyle, value: para, range: fullRange)
+            lineAttr.enumerateAttribute(.font, in: fullRange, options: []) { value, range, _ in
+                if isHeading {
+                    lineAttr.addAttribute(.font, value: headingFont, range: range)
+                } else if let existing = value as? NSFont {
+                    let traits = NSFontManager.shared.traits(of: existing)
+                    if traits.contains(.boldFontMask) {
+                        lineAttr.addAttribute(.font, value: boldFont, range: range)
+                    } else if existing.isFixedPitch {
+                        lineAttr.addAttribute(.font, value: codeFont, range: range)
+                    } else {
+                        lineAttr.addAttribute(.font, value: baseFont, range: range)
+                    }
+                } else {
+                    lineAttr.addAttribute(.font, value: baseFont, range: range)
+                }
+            }
+
+            result.append(lineAttr)
+            if !suffix.isEmpty {
+                result.append(NSAttributedString(string: suffix, attributes: [.font: baseFont]))
+            }
+        }
+        return result
     }
 }
 
@@ -223,37 +515,42 @@ private final class OnlineUpdateProgressController: NSObject, URLSessionDownload
     }
 
     private func buildWindow() {
+        let winWidth: CGFloat = 420
+        let pad: CGFloat = 20
+
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 420, height: 160),
+            contentRect: NSRect(x: 0, y: 0, width: winWidth, height: 150),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
         )
         win.title = "在线更新 Maple".localized
-        win.center()
         win.isReleasedWhenClosed = false
 
-        let root = NSView(frame: win.contentView?.bounds ?? .zero)
-        root.wantsLayer = true
+        let root = NSView()
+        root.translatesAutoresizingMaskIntoConstraints = false
+        win.contentView = root
 
-        let iconView = NSImageView(frame: NSRect(x: 24, y: 84, width: 48, height: 48))
+        let iconView = NSImageView()
+        iconView.translatesAutoresizingMaskIntoConstraints = false
         iconView.image = NSApp.applicationIconImage ?? NSImage(systemSymbolName: "leaf.fill", accessibilityDescription: nil)
         iconView.imageScaling = .scaleProportionallyUpOrDown
         root.addSubview(iconView)
 
         let titleLabel = NSTextField(labelWithString: "正在下载 Maple v\(newVersion)…")
-        titleLabel.frame = NSRect(x: 86, y: 104, width: 310, height: 22)
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.font = .systemFont(ofSize: 14, weight: .semibold)
         root.addSubview(titleLabel)
 
         let status = NSTextField(labelWithString: "准备下载更新包…")
-        status.frame = NSRect(x: 86, y: 82, width: 310, height: 18)
+        status.translatesAutoresizingMaskIntoConstraints = false
         status.font = .systemFont(ofSize: 12)
         status.textColor = .secondaryLabelColor
         root.addSubview(status)
         self.statusLabel = status
 
-        let progress = NSProgressIndicator(frame: NSRect(x: 86, y: 54, width: 310, height: 16))
+        let progress = NSProgressIndicator()
+        progress.translatesAutoresizingMaskIntoConstraints = false
         progress.isIndeterminate = false
         progress.minValue = 0
         progress.maxValue = 100
@@ -262,11 +559,40 @@ private final class OnlineUpdateProgressController: NSObject, URLSessionDownload
         self.progressIndicator = progress
 
         let cancelBtn = NSButton(title: "取消".localized, target: self, action: #selector(cancelClicked))
+        cancelBtn.translatesAutoresizingMaskIntoConstraints = false
         cancelBtn.bezelStyle = .rounded
-        cancelBtn.frame = NSRect(x: 320, y: 14, width: 76, height: 28)
+        cancelBtn.keyEquivalent = "\u{1b}"
         root.addSubview(cancelBtn)
 
-        win.contentView = root
+        NSLayoutConstraint.activate([
+            root.widthAnchor.constraint(equalToConstant: winWidth),
+
+            iconView.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: pad),
+            iconView.topAnchor.constraint(equalTo: root.topAnchor, constant: pad),
+            iconView.widthAnchor.constraint(equalToConstant: 48),
+            iconView.heightAnchor.constraint(equalToConstant: 48),
+
+            titleLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 14),
+            titleLabel.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -pad),
+            titleLabel.topAnchor.constraint(equalTo: iconView.topAnchor, constant: 2),
+
+            status.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
+            status.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
+            status.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 4),
+
+            progress.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
+            progress.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
+            progress.topAnchor.constraint(equalTo: status.bottomAnchor, constant: 12),
+
+            cancelBtn.widthAnchor.constraint(greaterThanOrEqualToConstant: 72),
+            cancelBtn.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -pad),
+            cancelBtn.topAnchor.constraint(equalToSystemSpacingBelow: progress.bottomAnchor, multiplier: 1.5),
+            cancelBtn.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -pad)
+        ])
+
+        root.layoutSubtreeIfNeeded()
+        win.setContentSize(root.fittingSize)
+        win.center()
         self.window = win
     }
 

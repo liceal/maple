@@ -608,7 +608,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, QLPrevie
             }
         }
         controller.onOpenSettings = {
-            AppDelegate.shared?.showSettings()
+            AppDelegate.shared?.showSettings(category: SettingsCategory.search.rawValue)
         }
         searchController = controller
         controller.setScope(isCurrentFolder: isCurrentFolder)
@@ -709,7 +709,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, QLPrevie
     }
 
     @objc private func openTerminalPreferencesAction() {
-        AppDelegate.shared?.showSettings(category: "general")
+        AppDelegate.shared?.showSettings(category: SettingsCategory.general.rawValue)
     }
 
     // MARK: - 顶部「更多」菜单
