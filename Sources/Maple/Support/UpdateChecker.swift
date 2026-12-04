@@ -253,6 +253,8 @@ private final class UpdatePromptWindowController: NSObject, NSWindowDelegate {
             let label = NSTextField(labelWithAttributedString: attributed)
             label.isEditable = false
             label.isSelectable = true
+            // 必须开启 allowsEditingTextAttributes，否则点击激活 Field Editor 时 AppKit 会把富文本降级成纯文本
+            label.allowsEditingTextAttributes = true
             label.isBordered = false
             label.drawsBackground = false
             label.usesSingleLineMode = false
