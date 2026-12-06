@@ -177,6 +177,8 @@ final class WorkspaceArea: NSView {
     var onNavigate: ((PaneView) -> Void)?
     /// 焦点窗格的显示类型变化（顶部工具栏据此同步）。
     var onViewModeChange: ((PaneView) -> Void)?
+    /// 焦点窗格的分组方式变化（顶部工具栏据此同步）。
+    var onGroupModeChange: ((PaneView) -> Void)?
     /// 个人收藏内容变化（侧栏需要刷新）。
     var onFavoritesChange: (() -> Void)?
     /// 请求删除某个标签（弹出访达样式的删除确认遮罩弹窗）。
@@ -696,6 +698,11 @@ extension WorkspaceArea: PaneViewDelegate {
     func pane(_ pane: PaneView, didChangeViewMode mode: ViewMode) {
         guard pane === focusedPane else { return }
         onViewModeChange?(pane)
+    }
+
+    func pane(_ pane: PaneView, didChangeGroupMode mode: GroupMode) {
+        guard pane === focusedPane else { return }
+        onGroupModeChange?(pane)
     }
 
     func paneDidRequestQuickLook(_ pane: PaneView) {

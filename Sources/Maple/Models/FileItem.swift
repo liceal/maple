@@ -12,6 +12,9 @@ struct FileItem: Hashable {
     let size: Int64
     let modified: Date
     let created: Date
+    let lastOpened: Date?
+    let dateAdded: Date?
+    let contentType: UTType?
     let kind: String
     let tags: [String]
 
@@ -31,6 +34,9 @@ struct FileItem: Hashable {
         .fileSizeKey,
         .contentModificationDateKey,
         .creationDateKey,
+        .contentAccessDateKey,
+        .addedToDirectoryDateKey,
+        .contentTypeKey,
         .localizedTypeDescriptionKey
     ]
     static let resourceKeySet: Set<URLResourceKey> = Set(resourceKeys)
@@ -56,6 +62,9 @@ struct FileItem: Hashable {
         }
         self.modified = values.contentModificationDate ?? .distantPast
         self.created = values.creationDate ?? .distantPast
+        self.lastOpened = values.contentAccessDate
+        self.dateAdded = values.addedToDirectoryDate
+        self.contentType = values.contentType
         self.kind = values.localizedTypeDescription ?? ""
         let resolvedTags = Tags.tags(for: url)
         self.tags = resolvedTags
@@ -83,6 +92,9 @@ struct FileItem: Hashable {
         self.size = size
         self.modified = modified
         self.created = created ?? modified
+        self.lastOpened = nil
+        self.dateAdded = nil
+        self.contentType = isDirectory ? (isPackage ? .package : .folder) : UTType(filenameExtension: url.pathExtension)
         self.kind = IconCache.shared.kindDescription(forName: name, isDirectory: isDirectory, isPackage: isPackage)
         self.tags = tags
     }

@@ -34,6 +34,7 @@ final class FileIconView: NSView {
     private let swipeBadge = SwipeIndicatorBadge()
     private let dropHighlightView = DropTargetOverlay()
     private var sections: [FileSection] = []
+    private var collapseState = GroupCollapseState()
 
     /// 触发回退/前进所需的有效手指水平位移阈值（pt，对标 Chrome 浏览器阻尼手感）。
     private let swipeTriggerThreshold: CGFloat = 128
@@ -395,9 +396,22 @@ final class FileIconView: NSView {
     func update(sections: [FileSection]) {
         let previous = selectedURLs()
         self.sections = sections
+        collapseState.prune(keeping: sections)
+        flowLayout.invalidateLayout()
         collection.reloadData()
         restoreSelection(previous)
         updateVisibleSelectionStates()
+    }
+
+    private func toggleGroupCollapse(title: String) {
+        guard !title.isEmpty else { return }
+        let previous = selectedURLs()
+        collapseState.toggle(title)
+        flowLayout.invalidateLayout()
+        collection.reloadData()
+        restoreSelection(previous)
+        updateVisibleSelectionStates()
+        onSelectionChange?(selectedURLs())
     }
 
     var items: [FileItem] { sections.flatMap { $0.items } }
@@ -407,9 +421,11 @@ final class FileIconView: NSView {
     }
 
     private func item(at indexPath: IndexPath) -> FileItem? {
-        guard indexPath.section < sections.count,
-              indexPath.item < sections[indexPath.section].items.count else { return nil }
-        return sections[indexPath.section].items[indexPath.item]
+        guard indexPath.section < sections.count else { return nil }
+        let section = sections[indexPath.section]
+        if collapseState.isCollapsed(section.title) { return nil }
+        guard indexPath.item < section.items.count else { return nil }
+        return section.items[indexPath.item]
     }
 
     private func selectedURLs() -> Set<URL> {
@@ -421,6 +437,7 @@ final class FileIconView: NSView {
         let paths = Set(urls.map { $0.standardizedFileURL.path })
         var indexPaths = Set<IndexPath>()
         for (sectionIndex, section) in sections.enumerated() {
+            if collapseState.isCollapsed(section.title) { continue }
             for (itemIndex, item) in section.items.enumerated() where paths.contains(item.url.standardizedFileURL.path) {
                 indexPaths.insert(IndexPath(item: itemIndex, section: sectionIndex))
             }
@@ -460,6 +477,7 @@ final class FileIconView: NSView {
     func selectAll() {
         var paths = Set<IndexPath>()
         for (sectionIndex, section) in sections.enumerated() {
+            if collapseState.isCollapsed(section.title) { continue }
             for itemIndex in section.items.indices {
                 paths.insert(IndexPath(item: itemIndex, section: sectionIndex))
             }
@@ -526,14 +544,29 @@ extension FileIconView: NSCollectionViewDataSource, NSCollectionViewDelegate, NS
         if s.title.isEmpty {
             return .zero
         }
-        let w = max(collectionView.bounds.width - 20, 100)
-        return NSSize(width: w, height: 24)
+        let w = max(collectionView.bounds.width, 100)
+        return NSSize(width: w, height: GroupHeaderContentView.height)
+    }
+
+    func collectionView(_ collectionView: NSCollectionView,
+                        layout collectionViewLayout: NSCollectionViewLayout,
+                        insetForSectionAt section: Int) -> NSEdgeInsets {
+        guard section < sections.count else { return ViewLayoutMetrics.Icon.sectionInset }
+        let s = sections[section]
+        if collapseState.isCollapsed(s.title) {
+            return NSEdgeInsets(top: 0, left: 0, bottom: 2, right: 0)
+        }
+        return ViewLayoutMetrics.Icon.sectionInset
     }
 
     func numberOfSections(in collectionView: NSCollectionView) -> Int { sections.count }
 
     func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int {
-        sections[section].items.count
+        let s = sections[section]
+        if collapseState.isCollapsed(s.title) {
+            return 0
+        }
+        return s.items.count
     }
 
     func collectionView(_ collectionView: NSCollectionView,
@@ -560,7 +593,12 @@ extension FileIconView: NSCollectionViewDataSource, NSCollectionViewDelegate, NS
         )
         if let header = view as? IconSectionHeader {
             let section = sections[indexPath.section]
-            header.configure(title: section.title, hidden: section.title.isEmpty)
+            let isCollapsed = collapseState.isCollapsed(section.title)
+            header.configure(title: section.title, count: section.items.count, collapsed: isCollapsed, hidden: section.title.isEmpty)
+            header.onToggle = { [weak self] in
+                self?.onActivate?()
+                self?.toggleGroupCollapse(title: section.title)
+            }
         }
         return view
     }
@@ -1238,28 +1276,34 @@ final class FileIconItem: NSCollectionViewItem {
     }
 }
 
-// MARK: - 分组头视图
+// MARK: - 分组头视图（薄封装，复用共享组件 GroupHeaderContentView）
 
 final class IconSectionHeader: NSView {
     static let identifier = NSUserInterfaceItemIdentifier("IconSectionHeader")
-    private let label = NSTextField(labelWithString: "")
+
+    private let headerView = GroupHeaderContentView(horizontalInset: 14)
+
+    var onToggle: (() -> Void)? {
+        get { headerView.onToggle }
+        set { headerView.onToggle = newValue }
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        label.translatesAutoresizingMaskIntoConstraints = false
-        label.font = .systemFont(ofSize: 11, weight: .semibold)
-        label.textColor = .secondaryLabelColor
-        addSubview(label)
+        headerView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(headerView)
         NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2)
+            headerView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            headerView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            headerView.topAnchor.constraint(equalTo: topAnchor),
+            headerView.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func configure(title: String, hidden: Bool) {
-        label.stringValue = title.uppercased()
-        label.isHidden = hidden
+    func configure(title: String, count: Int, collapsed: Bool, hidden: Bool) {
+        isHidden = hidden
+        headerView.configure(title: title, count: count, collapsed: collapsed)
     }
 }

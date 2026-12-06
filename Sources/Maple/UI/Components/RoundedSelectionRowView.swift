@@ -158,19 +158,13 @@ class ColumnTableRowView: NSTableRowView {
     }
 }
 
-/// 分组标题行视图：完全独立于斑马线，始终使用统一纯色底色与顶部细腻分隔线
+/// 分组标题行视图：完全独立于斑马线，始终使用统一纯色底色（分隔线与悬停视觉由共享组件 `GroupHeaderContentView` 统一绘制）。
 final class GroupTableRowView: NSTableRowView {
-    var isFirstGroup: Bool = false
     override var isFlipped: Bool { true }
 
     override func drawBackground(in dirtyRect: NSRect) {
-        Theme.paneBackground.setFill()
+        NSColor.controlBackgroundColor.setFill()
         bounds.fill()
-
-        if !isFirstGroup {
-            Theme.hairline.setFill()
-            NSRect(x: 10, y: 0, width: bounds.width - 20, height: 1).fill()
-        }
     }
 
     override func drawSelection(in dirtyRect: NSRect) {

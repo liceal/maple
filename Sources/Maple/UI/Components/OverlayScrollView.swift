@@ -110,12 +110,22 @@ final class OverlayScroller: NSScroller {
         CATransaction.commit()
     }
 
+    override var floatValue: Float {
+        didSet { updateKnobGeometry() }
+    }
+
     override var doubleValue: Double {
         didSet { updateKnobGeometry() }
     }
 
     override var knobProportion: CGFloat {
         didSet { updateKnobGeometry() }
+    }
+
+    /// 供外层 `OverlayScrollView` 在 `reflectScrolledClipView` / `tile` 时主动同步滑块尺寸与显隐。
+    func syncKnobGeometry() {
+        hideSystemSublayers()
+        updateKnobGeometry()
     }
 
     override func layout() {
@@ -357,6 +367,12 @@ class OverlayScrollView: NSScrollView {
         set { super.scrollerStyle = .overlay }
     }
 
+    override func reflectScrolledClipView(_ cView: NSClipView) {
+        super.reflectScrolledClipView(cView)
+        (verticalScroller as? OverlayScroller)?.syncKnobGeometry()
+        (horizontalScroller as? OverlayScroller)?.syncKnobGeometry()
+    }
+
     override func tile() {
         super.scrollerStyle = .overlay
         if hasVerticalScroller && (verticalScroller as? OverlayScroller) == nil {
@@ -368,9 +384,11 @@ class OverlayScrollView: NSScrollView {
         super.tile()
         if let vs = verticalScroller {
             addSubview(vs, positioned: .above, relativeTo: contentView)
+            (vs as? OverlayScroller)?.syncKnobGeometry()
         }
         if let hs = horizontalScroller {
             addSubview(hs, positioned: .above, relativeTo: contentView)
+            (hs as? OverlayScroller)?.syncKnobGeometry()
         }
     }
 }

@@ -27,12 +27,13 @@ final class FileGalleryView: NSView {
 
     var selectedItems: [FileItem] {
         collection.selectionIndexPaths
-            .sorted { $0.item < $1.item }
-            .compactMap { $0.item < flatItems.count ? flatItems[$0.item] : nil }
+            .sorted { ($0.section, $0.item) < ($1.section, $1.item) }
+            .compactMap { item(at: $0) }
     }
 
     var isInlineEditing: Bool { renameField != nil }
 
+    private var sections: [FileSection] = []
     private var flatItems: [FileItem] = []
 
     // MARK: - 上方主预览舞台
@@ -175,14 +176,16 @@ final class FileGalleryView: NSView {
         collection.dataSource = self
         collection.delegate = self
         collection.register(GalleryThumbnailItem.self, forItemWithIdentifier: GalleryThumbnailItem.identifier)
+        collection.register(GallerySectionHeader.self,
+                            forSupplementaryViewOfKind: NSCollectionView.elementKindSectionHeader,
+                            withIdentifier: GallerySectionHeader.identifier)
         collection.registerForDraggedTypes(FileOperations.supportedDragTypes)
         collection.setDraggingSourceOperationMask(.every, forLocal: true)
         collection.setDraggingSourceOperationMask(.every, forLocal: false)
 
         collection.onActivate = { [weak self] in self?.onActivate?() }
         collection.itemProvider = { [weak self] ip in
-            guard let self, ip.item >= 0, ip.item < self.flatItems.count else { return nil }
-            return self.flatItems[ip.item]
+            self?.item(at: ip)
         }
         collection.onOpenItem = { [weak self] item in self?.onOpen?(item) }
         collection.keyHandler = { [weak self] event in self?.handleGalleryKey(event) ?? false }
@@ -290,9 +293,40 @@ final class FileGalleryView: NSView {
         updateVisibleSelectionStates()
     }
 
+    private func item(at indexPath: IndexPath) -> FileItem? {
+        guard indexPath.section >= 0, indexPath.section < sections.count else { return nil }
+        let items = sections[indexPath.section].items
+        guard indexPath.item >= 0, indexPath.item < items.count else { return nil }
+        return items[indexPath.item]
+    }
+
+    private func flatIndex(for indexPath: IndexPath) -> Int? {
+        guard indexPath.section >= 0, indexPath.section < sections.count else { return nil }
+        var offset = 0
+        for s in 0..<indexPath.section {
+            offset += sections[s].items.count
+        }
+        guard indexPath.item >= 0, indexPath.item < sections[indexPath.section].items.count else { return nil }
+        return offset + indexPath.item
+    }
+
+    private func indexPath(forFlatIndex index: Int) -> IndexPath? {
+        guard index >= 0 else { return nil }
+        var remaining = index
+        for (s, section) in sections.enumerated() {
+            if remaining < section.items.count {
+                return IndexPath(item: remaining, section: s)
+            }
+            remaining -= section.items.count
+        }
+        return nil
+    }
+
     func update(sections: [FileSection]) {
         let prevURLs = Set(selectedItems.map { $0.url })
+        self.sections = sections
         flatItems = sections.flatMap { $0.items }
+        flowLayout.invalidateLayout()
         collection.reloadData()
 
         if flatItems.isEmpty {
@@ -303,14 +337,16 @@ final class FileGalleryView: NSView {
 
         // 尽量恢复之前选中项；若无则默认选中第一项（与访达画廊一致）
         var restored = Set<IndexPath>()
-        for (idx, item) in flatItems.enumerated() where prevURLs.contains(item.url) {
-            restored.insert(IndexPath(item: idx, section: 0))
+        for (sIdx, section) in sections.enumerated() {
+            for (iIdx, item) in section.items.enumerated() where prevURLs.contains(item.url) {
+                restored.insert(IndexPath(item: iIdx, section: sIdx))
+            }
         }
-        if restored.isEmpty {
-            restored.insert(IndexPath(item: 0, section: 0))
+        if restored.isEmpty, let firstIP = indexPath(forFlatIndex: 0) {
+            restored.insert(firstIP)
         }
         collection.selectionIndexPaths = restored
-        if let first = restored.min(by: { $0.item < $1.item }) {
+        if let first = restored.min(by: { ($0.section, $0.item) < ($1.section, $1.item) }) {
             collection.scrollToItems(at: [first], scrollPosition: .centeredHorizontally)
         }
         updateVisibleSelectionStates()
@@ -320,12 +356,14 @@ final class FileGalleryView: NSView {
     func select(urls: Set<URL>) {
         let paths = Set(urls.map { $0.standardizedFileURL.path })
         var matched = Set<IndexPath>()
-        for (idx, item) in flatItems.enumerated() where paths.contains(item.url.standardizedFileURL.path) {
-            matched.insert(IndexPath(item: idx, section: 0))
+        for (sIdx, section) in sections.enumerated() {
+            for (iIdx, item) in section.items.enumerated() where paths.contains(item.url.standardizedFileURL.path) {
+                matched.insert(IndexPath(item: iIdx, section: sIdx))
+            }
         }
         if !matched.isEmpty {
             collection.selectionIndexPaths = matched
-            if let first = matched.min(by: { $0.item < $1.item }) {
+            if let first = matched.min(by: { ($0.section, $0.item) < ($1.section, $1.item) }) {
                 collection.scrollToItems(at: [first], scrollPosition: .centeredHorizontally)
             }
             updateVisibleSelectionStates()
@@ -335,7 +373,13 @@ final class FileGalleryView: NSView {
 
     func selectAll() {
         guard !flatItems.isEmpty else { return }
-        collection.selectionIndexPaths = Set((0..<flatItems.count).map { IndexPath(item: $0, section: 0) })
+        var all = Set<IndexPath>()
+        for (sIdx, section) in sections.enumerated() {
+            for iIdx in section.items.indices {
+                all.insert(IndexPath(item: iIdx, section: sIdx))
+            }
+        }
+        collection.selectionIndexPaths = all
         handleSelectionChanged()
     }
 
@@ -350,21 +394,21 @@ final class FileGalleryView: NSView {
     }
 
     func scrollToTop() {
-        if !flatItems.isEmpty {
-            collection.scrollToItems(at: [IndexPath(item: 0, section: 0)], scrollPosition: .leadingEdge)
+        if let first = indexPath(forFlatIndex: 0) {
+            collection.scrollToItems(at: [first], scrollPosition: .leadingEdge)
         }
     }
 
     func moveSelection(by delta: Int) {
         guard !flatItems.isEmpty else { return }
-        let current = collection.selectionIndexPaths.map(\.item).sorted().last ?? -1
+        let current = collection.selectionIndexPaths.compactMap { flatIndex(for: $0) }.sorted().last ?? -1
         let target: Int
         if current < 0 {
             target = delta >= 0 ? 0 : flatItems.count - 1
         } else {
             target = max(0, min(flatItems.count - 1, current + delta))
         }
-        let ip = IndexPath(item: target, section: 0)
+        guard let ip = indexPath(forFlatIndex: target) else { return }
         collection.selectionIndexPaths = [ip]
         collection.scrollToItems(at: [ip], scrollPosition: .centeredHorizontally)
         handleSelectionChanged()
@@ -424,11 +468,11 @@ final class FileGalleryView: NSView {
 
     private func extendSelection(by delta: Int) {
         guard !flatItems.isEmpty else { return }
-        let sorted = collection.selectionIndexPaths.map(\.item).sorted()
+        let sorted = collection.selectionIndexPaths.compactMap { flatIndex(for: $0) }.sorted()
         let edge = delta < 0 ? (sorted.first ?? 0) : (sorted.last ?? 0)
         let next = max(0, min(flatItems.count - 1, edge + delta))
+        guard let ip = indexPath(forFlatIndex: next) else { return }
         var set = collection.selectionIndexPaths
-        let ip = IndexPath(item: next, section: 0)
         set.insert(ip)
         collection.selectionIndexPaths = set
         collection.scrollToItems(at: [ip], scrollPosition: .centeredHorizontally)
@@ -475,7 +519,13 @@ final class FileGalleryView: NSView {
         let item = sel[0]
         multiSelectContainer.isHidden = true
         previewHost.isHidden = false
-        captionLabel.stringValue = item.name
+        if let firstIP = collection.selectionIndexPaths.first,
+           firstIP.section < sections.count,
+           !sections[firstIP.section].title.isEmpty {
+            captionLabel.stringValue = "\(sections[firstIP.section].title)  ·  \(item.name)"
+        } else {
+            captionLabel.stringValue = item.name
+        }
 
         if previewedURL == item.url, qlPreviewView != nil {
             return
@@ -540,19 +590,47 @@ final class FileGalleryView: NSView {
 
 // MARK: - 数据源与代理
 
-extension FileGalleryView: NSCollectionViewDataSource, NSCollectionViewDelegate {
+extension FileGalleryView: NSCollectionViewDataSource, NSCollectionViewDelegate, NSCollectionViewDelegateFlowLayout {
 
-    func numberOfSections(in collectionView: NSCollectionView) -> Int { 1 }
+    func numberOfSections(in collectionView: NSCollectionView) -> Int {
+        sections.count
+    }
 
     func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int {
-        flatItems.count
+        guard section >= 0, section < sections.count else { return 0 }
+        return sections[section].items.count
+    }
+
+    func collectionView(_ collectionView: NSCollectionView,
+                        layout collectionViewLayout: NSCollectionViewLayout,
+                        referenceSizeForHeaderInSection section: Int) -> NSSize {
+        guard section >= 0, section < sections.count else { return .zero }
+        let s = sections[section]
+        guard !s.title.isEmpty else { return .zero }
+        let width = GallerySectionHeader.idealWidth(title: s.title, count: s.items.count)
+        return NSSize(width: width, height: Self.stripHeight(for: thumbnailSize))
+    }
+
+    func collectionView(_ collectionView: NSCollectionView,
+                        viewForSupplementaryElementOfKind kind: NSCollectionView.SupplementaryElementKind,
+                        at indexPath: IndexPath) -> NSView {
+        let view = collectionView.makeSupplementaryView(
+            ofKind: kind,
+            withIdentifier: GallerySectionHeader.identifier,
+            for: indexPath
+        )
+        if let header = view as? GallerySectionHeader, indexPath.section < sections.count {
+            let s = sections[indexPath.section]
+            header.configure(title: s.title, count: s.items.count, showLeadingDivider: indexPath.section > 0)
+        }
+        return view
     }
 
     func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
         let cell = collectionView.makeItem(withIdentifier: GalleryThumbnailItem.identifier, for: indexPath)
-        if let thumb = cell as? GalleryThumbnailItem, indexPath.item < flatItems.count {
+        if let thumb = cell as? GalleryThumbnailItem, let model = item(at: indexPath) {
             let active = isPaneActive && (window?.isKeyWindow ?? false)
-            thumb.configure(with: flatItems[indexPath.item], thumbSize: thumbnailSize, isPaneActive: active)
+            thumb.configure(with: model, thumbSize: thumbnailSize, isPaneActive: active)
         }
         return cell
     }
@@ -571,8 +649,92 @@ extension FileGalleryView: NSCollectionViewDataSource, NSCollectionViewDelegate 
     }
 
     func collectionView(_ collectionView: NSCollectionView, pasteboardWriterForItemAt indexPath: IndexPath) -> (any NSPasteboardWriting)? {
-        guard indexPath.item >= 0, indexPath.item < flatItems.count else { return nil }
-        return flatItems[indexPath.item].url as NSURL
+        guard let model = item(at: indexPath) else { return nil }
+        return model.url as NSURL
+    }
+}
+
+// MARK: - 画廊分组分隔标头（横向缩略图条内的轻量分组标识）
+
+private final class GallerySectionHeader: NSView {
+    static let identifier = NSUserInterfaceItemIdentifier("GallerySectionHeader")
+
+    private let divider = NSView()
+    private let pill = NSView()
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let countLabel = NSTextField(labelWithString: "")
+
+    static func idealWidth(title: String, count: Int) -> CGFloat {
+        let titleFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
+        let countFont = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium)
+        let tw = (title as NSString).size(withAttributes: [.font: titleFont]).width
+        let cw = ("\(count)" as NSString).size(withAttributes: [.font: countFont]).width
+        return min(max(ceil(tw + cw + 34), 46), 130)
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+
+        divider.translatesAutoresizingMaskIntoConstraints = false
+        divider.wantsLayer = true
+        addSubview(divider)
+
+        pill.translatesAutoresizingMaskIntoConstraints = false
+        pill.wantsLayer = true
+        pill.layer?.cornerRadius = 9
+        addSubview(pill)
+
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.font = .systemFont(ofSize: 11, weight: .semibold)
+        titleLabel.textColor = .secondaryLabelColor
+        titleLabel.lineBreakMode = .byTruncatingTail
+        pill.addSubview(titleLabel)
+
+        countLabel.translatesAutoresizingMaskIntoConstraints = false
+        countLabel.font = .monospacedDigitSystemFont(ofSize: 10, weight: .medium)
+        countLabel.textColor = .tertiaryLabelColor
+        countLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        pill.addSubview(countLabel)
+
+        NSLayoutConstraint.activate([
+            divider.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            divider.centerYAnchor.constraint(equalTo: centerYAnchor),
+            divider.widthAnchor.constraint(equalToConstant: 1),
+            divider.heightAnchor.constraint(equalTo: heightAnchor, multiplier: 0.56),
+
+            pill.leadingAnchor.constraint(equalTo: divider.trailingAnchor, constant: 8),
+            pill.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -4),
+            pill.centerYAnchor.constraint(equalTo: centerYAnchor),
+            pill.heightAnchor.constraint(equalToConstant: 20),
+
+            titleLabel.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 7),
+            titleLabel.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
+
+            countLabel.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 4),
+            countLabel.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -7),
+            countLabel.centerYAnchor.constraint(equalTo: pill.centerYAnchor)
+        ])
+
+        updateColors()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateColors()
+    }
+
+    private func updateColors() {
+        divider.layer?.backgroundColor = Theme.hairline.cgColor
+        pill.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.06).cgColor
+    }
+
+    func configure(title: String, count: Int, showLeadingDivider: Bool) {
+        divider.isHidden = !showLeadingDivider
+        titleLabel.stringValue = title
+        countLabel.stringValue = "\(count)"
     }
 }
 

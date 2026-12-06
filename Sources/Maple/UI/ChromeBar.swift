@@ -10,6 +10,7 @@ final class ChromeBar: NSView {
 
     let navView = ToolbarNavView()
     let viewModeView = ToolbarViewModeView()
+    let groupModeView = ToolbarGroupModeView()
     let newFolderButton = SquareToolbarButton()
     let terminalButton = SquareToolbarButton()
     let searchButton = SquareToolbarButton()
@@ -46,7 +47,7 @@ final class ChromeBar: NSView {
         navView.translatesAutoresizingMaskIntoConstraints = false
         layoutButton.translatesAutoresizingMaskIntoConstraints = false
 
-        let group = NSStackView(views: [newFolderButton, terminalButton, viewModeView, searchButton, moreButton])
+        let group = NSStackView(views: [newFolderButton, terminalButton, viewModeView, groupModeView, searchButton, moreButton])
         group.translatesAutoresizingMaskIntoConstraints = false
         group.orientation = .horizontal
         group.alignment = .centerY

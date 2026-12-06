@@ -5,6 +5,7 @@ protocol PaneViewDelegate: AnyObject {
     func paneDidActivate(_ pane: PaneView)
     func pane(_ pane: PaneView, didNavigateTo url: URL)
     func pane(_ pane: PaneView, didChangeViewMode mode: ViewMode)
+    func pane(_ pane: PaneView, didChangeGroupMode mode: GroupMode)
     func paneDidRequestQuickLook(_ pane: PaneView)
     func paneCanOpenInOtherPane(_ pane: PaneView) -> Bool
     func pane(_ pane: PaneView, openInOtherPane url: URL)
@@ -40,7 +41,12 @@ final class PaneView: NSView, NSMenuDelegate {
         didSet { applyOrganization() }
     }
     var groupMode: GroupMode = .none {
-        didSet { applyOrganization() }
+        didSet {
+            applyOrganization()
+            if oldValue != groupMode {
+                delegate?.pane(self, didChangeGroupMode: groupMode)
+            }
+        }
     }
     var viewMode: ViewMode = .icons {
         didSet {
@@ -303,7 +309,7 @@ final class PaneView: NSView, NSMenuDelegate {
     private func loadSettings() {
         sortField = SortField(rawValue: AppSettings.sortField) ?? .name
         ascending = AppSettings.sortAscending
-        groupMode = GroupMode(rawValue: AppSettings.groupMode) ?? .none
+        groupMode = GroupMode.fromStored(AppSettings.groupMode)
         viewMode = ViewMode(rawValue: AppSettings.viewMode) ?? .icons
     }
 
@@ -1079,9 +1085,9 @@ final class PaneView: NSView, NSMenuDelegate {
             galleryView.update(sections: sections)
         case .columns:
             if isTagView || isCleared {
-                columnView.refreshWithCustomItems(items, sort: sortField, ascending: ascending)
+                columnView.refreshWithCustomItems(items, sort: sortField, ascending: ascending, group: groupMode)
             } else {
-                columnView.refresh(root: currentURL, sort: sortField, ascending: ascending)
+                columnView.refresh(root: currentURL, sort: sortField, ascending: ascending, group: groupMode)
             }
         }
         updateStatus()
@@ -1144,9 +1150,9 @@ final class PaneView: NSView, NSMenuDelegate {
             galleryView.focus()
         case .columns:
             if isTagView || isCleared {
-                columnView.refreshWithCustomItems(items, sort: sortField, ascending: ascending)
+                columnView.refreshWithCustomItems(items, sort: sortField, ascending: ascending, group: groupMode)
             } else {
-                columnView.refresh(root: currentURL, sort: sortField, ascending: ascending)
+                columnView.refresh(root: currentURL, sort: sortField, ascending: ascending, group: groupMode)
             }
             columnView.focus()
         }
@@ -1758,10 +1764,11 @@ final class PaneView: NSView, NSMenuDelegate {
         viewItem.submenu = viewMenu
         menu.addItem(viewItem)
 
-        let groupItem = NSMenuItem(title: "分组".localized, action: nil, keyEquivalent: "")
+        let groupItem = NSMenuItem(title: "分组方式".localized, action: nil, keyEquivalent: "")
         let groupMenu = NSMenu()
         groupMenu.autoenablesItems = false
-        for mode in GroupMode.allCases {
+        for (idx, mode) in GroupMode.allCases.enumerated() {
+            if idx == 1 { groupMenu.addItem(.separator()) }
             let item = add(groupMenu, mode.title, #selector(paneGroupPicked(_:)))
             item.representedObject = mode.rawValue
             item.state = mode == groupMode ? .on : .off

@@ -58,6 +58,7 @@ final class ColumnBrowserView: NSView {
     private var customRootItems: [FileItem]?
     private var sortField: SortField = .name
     private var ascending = true
+    private var groupMode: GroupMode = .none
 
     /// 当前高亮的条目（最深一次选择）。
     private(set) var currentItem: FileItem?
@@ -252,14 +253,15 @@ final class ColumnBrowserView: NSView {
 
     // MARK: - 数据
 
-    /// 由窗格调用：根目录或排序发生变化时刷新。
-    func refresh(root: URL, sort: SortField, ascending: Bool) {
+    /// 由窗格调用：根目录、排序或分组发生变化时刷新。
+    func refresh(root: URL, sort: SortField, ascending: Bool, group: GroupMode = .none) {
         let wasCustom = (customRootItems != nil)
         customRootItems = nil
         let rootChanged = wasCustom || (root.standardizedFileURL != rootURL.standardizedFileURL)
         rootURL = root
         sortField = sort
         self.ascending = ascending
+        self.groupMode = group
 
         if rootChanged || columns.isEmpty {
             rebuild()
@@ -269,16 +271,17 @@ final class ColumnBrowserView: NSView {
     }
 
     /// 标签视图下按指定文件列表展示分栏（首列直接展示标签下的项目，若无项目则为空，不读取 rootURL 磁盘目录）
-    func refreshWithCustomItems(_ items: [FileItem], sort: SortField, ascending: Bool) {
+    func refreshWithCustomItems(_ items: [FileItem], sort: SortField, ascending: Bool, group: GroupMode = .none) {
         customRootItems = items
         sortField = sort
         self.ascending = ascending
+        self.groupMode = group
         removeColumns(from: 0)
         clearPreview()
         if !items.isEmpty {
             let first = makeColumn(url: rootURL, index: 0)
             first.customItems = items
-            first.reload(showHidden: AppSettings.showHidden, sort: sortField, ascending: ascending)
+            first.reload(showHidden: AppSettings.showHidden, sort: sortField, ascending: ascending, group: groupMode)
             columns = [first]
             board.addSubview(first)
         } else {
@@ -306,7 +309,7 @@ final class ColumnBrowserView: NSView {
         removeColumns(from: 0)
         clearPreview()
         let first = makeColumn(url: rootURL, index: 0)
-        first.reload(showHidden: AppSettings.showHidden, sort: sortField, ascending: ascending)
+        first.reload(showHidden: AppSettings.showHidden, sort: sortField, ascending: ascending, group: groupMode)
         columns = [first]
         board.addSubview(first)
         activeColumn = 0
@@ -320,7 +323,7 @@ final class ColumnBrowserView: NSView {
         updateLocation()
     }
 
-    /// 排序/显示隐藏变化或文件变动时，保留已展开的列链，只重新读取内容。
+    /// 排序/分组/显示隐藏变化或文件变动时，保留已展开的列链，只重新读取内容。
     private func reloadKeepingChain() {
         guard !columns.isEmpty else { return rebuild() }
         suppressExpansion = true
@@ -331,6 +334,7 @@ final class ColumnBrowserView: NSView {
             column.reload(showHidden: AppSettings.showHidden,
                           sort: sortField,
                           ascending: ascending,
+                          group: groupMode,
                           restoring: column.selectedItem?.url)
         }
         // 链上某一列选中的目录已经不存在（被删除/改名）时，收掉后面的列
@@ -441,7 +445,7 @@ final class ColumnBrowserView: NSView {
 
         if let item, item.isNavigable {
             let next = makeColumn(url: item.url, index: index + 1)
-            next.reload(showHidden: AppSettings.showHidden, sort: sortField, ascending: ascending)
+            next.reload(showHidden: AppSettings.showHidden, sort: sortField, ascending: ascending, group: groupMode)
             columns.append(next)
             board.addSubview(next)
             // 保持 activeColumn 在当前高亮选中文件夹的列（index），
@@ -896,8 +900,16 @@ private final class ColumnBoard: NSView {
 /// 一列文件列表：自带滚动视图与数据源。
 final class BrowserColumn: NSView, NSTableViewDataSource, NSTableViewDelegate {
 
+    private enum ColumnRow {
+        case header(title: String, count: Int, collapsed: Bool)
+        case item(FileItem)
+    }
+
     let url: URL
     private(set) var items: [FileItem] = []
+    private var sections: [FileSection] = []
+    private var rows: [ColumnRow] = []
+    private var collapseState = GroupCollapseState()
     var columnWidth: CGFloat = AppSettings.browserColumnWidth
 
     private let table = KeyTableView()
@@ -949,11 +961,11 @@ final class BrowserColumn: NSView, NSTableViewDataSource, NSTableViewDelegate {
             if let event {
                 let point = self.table.convert(event.locationInWindow, from: nil)
                 let row = self.table.row(at: point)
-                if row >= 0 && row < self.items.count {
+                if let item = self.fileItem(at: row) {
                     if !self.table.selectedRowIndexes.contains(row) {
                         self.table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
                     }
-                    return self.menuProvider?(self.items[row])
+                    return self.menuProvider?(item)
                 } else {
                     return self.menuProvider?(nil)
                 }
@@ -963,7 +975,7 @@ final class BrowserColumn: NSView, NSTableViewDataSource, NSTableViewDelegate {
         }
         table.onTriggerRename = { [weak self] row in self?.startRename(at: row) }
         table.isPointInName = { [weak self] row, point in
-            guard let self, row >= 0, row < self.items.count else { return false }
+            guard let self, self.fileItem(at: row) != nil else { return false }
             if let cell = self.table.view(atColumn: 0, row: row, makeIfNecessary: false) as? ColumnRowCell {
                 return cell.isPointInName(point, in: self.table)
             }
@@ -997,8 +1009,7 @@ final class BrowserColumn: NSView, NSTableViewDataSource, NSTableViewDelegate {
         table.urlsForRows = { [weak self] rows in
             guard let self else { return [] }
             return rows.compactMap { r in
-                guard r >= 0, r < self.items.count else { return nil }
-                return self.items[r].url
+                self.fileItem(at: r)?.url
             }
         }
 
@@ -1081,47 +1092,110 @@ final class BrowserColumn: NSView, NSTableViewDataSource, NSTableViewDelegate {
     private var isReloading = false
     var customItems: [FileItem]?
 
-    func reload(showHidden: Bool, sort: SortField, ascending: Bool, restoring keep: URL? = nil) {
+    private func fileItem(at row: Int) -> FileItem? {
+        guard row >= 0, row < rows.count else { return nil }
+        if case .item(let item) = rows[row] { return item }
+        return nil
+    }
+
+    private func rowIndex(for url: URL) -> Int? {
+        let target = url.standardizedFileURL.path
+        return rows.firstIndex {
+            if case .item(let item) = $0 {
+                return item.url.standardizedFileURL.path == target
+            }
+            return false
+        }
+    }
+
+    private func rebuildRows() {
+        var result: [ColumnRow] = []
+        for section in sections {
+            if !section.title.isEmpty {
+                let collapsed = collapseState.isCollapsed(section.title)
+                result.append(.header(title: section.title, count: section.items.count, collapsed: collapsed))
+                if collapsed { continue }
+            }
+            for item in section.items {
+                result.append(.item(item))
+            }
+        }
+        rows = result
+    }
+
+    private func toggleGroupCollapse(title: String) {
+        guard !title.isEmpty else { return }
+        let previousURLs = Set(selectedItems.map(\.url))
+        collapseState.toggle(title)
+        isReloading = true
+        rebuildRows()
+        table.reloadData()
+        if !previousURLs.isEmpty {
+            let paths = Set(previousURLs.map { $0.standardizedFileURL.path })
+            let indices = rows.enumerated().compactMap { idx, row -> Int? in
+                if case .item(let item) = row, paths.contains(item.url.standardizedFileURL.path) {
+                    return idx
+                }
+                return nil
+            }
+            if !indices.isEmpty {
+                table.selectRowIndexes(IndexSet(indices), byExtendingSelection: false)
+            } else {
+                table.deselectAll(nil)
+            }
+        }
+        isReloading = false
+        onActivate?()
+        onSelect?(selectedItem)
+    }
+
+    func reload(showHidden: Bool, sort: SortField, ascending: Bool, group: GroupMode = .none, restoring keep: URL? = nil) {
         isReloading = true
         defer { isReloading = false }
 
         let oldSelectedRow = table.selectedRow
         let raw = customItems ?? FileItem.contents(of: url, showHidden: showHidden)
-        items = FileOrganizer.sections(items: raw, sort: sort, ascending: ascending, group: .none)
-            .flatMap { $0.items }
+        sections = FileOrganizer.sections(items: raw, sort: sort, ascending: ascending, group: group)
+        items = sections.flatMap { $0.items }
+        collapseState.prune(keeping: sections)
+        rebuildRows()
         table.reloadData()
-        if let keep, let index = items.firstIndex(where: { $0.url == keep }) {
+
+        if let keep, let index = rowIndex(for: keep) {
             table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
             table.scrollRowToVisible(index)
-        } else if oldSelectedRow >= 0 && !items.isEmpty {
-            // 被选中的条目已不存在（如被删除/移至废纸篓）：仿 Finder 自动选中邻近的相邻项，绝不丢失焦点
-            let newIndex = min(oldSelectedRow, items.count - 1)
-            table.selectRowIndexes(IndexSet(integer: newIndex), byExtendingSelection: false)
-            table.scrollRowToVisible(newIndex)
+        } else if oldSelectedRow >= 0 && !rows.isEmpty {
+            // 被选中的条目已不存在（如被删除/移至废纸篓）：仿 Finder 自动选中邻近的可选文件项
+            let clamped = min(oldSelectedRow, rows.count - 1)
+            let candidate = (clamped..<rows.count).first(where: { fileItem(at: $0) != nil })
+                ?? (0..<clamped).reversed().first(where: { fileItem(at: $0) != nil })
+            if let newIndex = candidate {
+                table.selectRowIndexes(IndexSet(integer: newIndex), byExtendingSelection: false)
+                table.scrollRowToVisible(newIndex)
+            } else {
+                table.deselectAll(nil)
+            }
         } else {
             table.deselectAll(nil)
         }
     }
 
     var selectedItem: FileItem? {
-        let row = table.selectedRow
-        guard row >= 0, row < items.count else { return nil }
-        return items[row]
+        fileItem(at: table.selectedRow)
     }
 
     var selectedItems: [FileItem] {
-        let rows = table.selectedRowIndexes
-        return rows.compactMap { index in
-            guard index >= 0, index < items.count else { return nil }
-            return items[index]
-        }
+        table.selectedRowIndexes.compactMap { fileItem(at: $0) }
     }
 
     /// 批量选中指定 URLs
     func select(urls: Set<URL>) {
         let paths = Set(urls.map { $0.standardizedFileURL.path })
-        let indices = items.enumerated().compactMap { index, item in
-            paths.contains(item.url.standardizedFileURL.path) ? index : nil
+        let indices = rows.enumerated().compactMap { index, row -> Int? in
+            if case .item(let item) = row, paths.contains(item.url.standardizedFileURL.path) {
+                return index
+            }
+            return nil
         }
         if !indices.isEmpty {
             let set = IndexSet(indices)
@@ -1143,41 +1217,43 @@ final class BrowserColumn: NSView, NSTableViewDataSource, NSTableViewDelegate {
     func focus() { window?.makeFirstResponder(table) }
 
     func selectFirstRow() {
-        guard !items.isEmpty else { return }
-        table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
-        table.scrollRowToVisible(0)
+        guard let first = rows.indices.first(where: { fileItem(at: $0) != nil }) else { return }
+        table.selectRowIndexes(IndexSet(integer: first), byExtendingSelection: false)
+        table.scrollRowToVisible(first)
     }
 
     /// 选中指定 URL，成功返回 true。
     @discardableResult
     func select(url: URL) -> Bool {
-        let target = url.standardizedFileURL.path
-        guard let index = items.firstIndex(where: { $0.url.standardizedFileURL.path == target }) else { return false }
+        guard let index = rowIndex(for: url) else { return false }
         table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
         table.scrollRowToVisible(index)
         return true
     }
 
-    func selectAll() { table.selectAll(nil) }
+    func selectAll() {
+        let indices = rows.indices.filter { fileItem(at: $0) != nil }
+        table.selectRowIndexes(IndexSet(indices), byExtendingSelection: false)
+    }
 
     func deselect() {
         table.deselectAll(nil)
     }
 
     var hasSingleSelection: Bool {
-        table.selectedRow >= 0 && table.selectedRowIndexes.count == 1
+        table.selectedRowIndexes.count == 1 && fileItem(at: table.selectedRow) != nil
     }
 
     // MARK: - 就地重命名（访达同款）
 
     func startRenameSelected() {
         let row = table.selectedRow
-        guard row >= 0, table.selectedRowIndexes.count == 1 else { return }
+        guard row >= 0, table.selectedRowIndexes.count == 1, fileItem(at: row) != nil else { return }
         startRename(at: row)
     }
 
     func startRename(at row: Int) {
-        guard row >= 0, row < items.count else { return }
+        guard fileItem(at: row) != nil else { return }
         table.scrollRowToVisible(row)
         table.layoutSubtreeIfNeeded()
         guard let cell = table.view(atColumn: 0, row: row, makeIfNecessary: true) as? ColumnRowCell else { return }
@@ -1193,17 +1269,32 @@ final class BrowserColumn: NSView, NSTableViewDataSource, NSTableViewDelegate {
 
     @objc private func handleDoubleClick() {
         let row = table.clickedRow
-        guard row >= 0, row < items.count else { return }
-        onOpen?(items[row])
+        guard let item = fileItem(at: row) else { return }
+        onOpen?(item)
     }
 
     // MARK: - 表格
 
-    func numberOfRows(in tableView: NSTableView) -> Int { items.count }
+    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
-    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { 26 }
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        guard row >= 0, row < rows.count else { return 26 }
+        if case .header = rows[row] { return GroupHeaderContentView.height }
+        return 26
+    }
+
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
+        fileItem(at: row) != nil
+    }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        if row >= 0, row < rows.count, case .header = rows[row] {
+            let id = NSUserInterfaceItemIdentifier("ColumnHeaderRowView")
+            let rv = tableView.makeView(withIdentifier: id, owner: self) as? NSTableRowView ?? NSTableRowView()
+            rv.identifier = id
+            rv.selectionHighlightStyle = .none
+            return rv
+        }
         let identifier = NSUserInterfaceItemIdentifier("ColumnTableRowView")
         let rowView = (tableView.makeView(withIdentifier: identifier, owner: self) as? ColumnTableRowView)
             ?? ColumnTableRowView()
@@ -1212,16 +1303,28 @@ final class BrowserColumn: NSView, NSTableViewDataSource, NSTableViewDelegate {
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        guard row < items.count else { return nil }
-        let identifier = NSUserInterfaceItemIdentifier("cell")
-        let cell = (tableView.makeView(withIdentifier: identifier, owner: self) as? ColumnRowCell)
-            ?? ColumnRowCell(identifier: identifier)
-        cell.configure(with: items[row])
-        cell.onCommitRename = { [weak self] newName in
-            guard let self, row < self.items.count else { return }
-            self.performRename(item: self.items[row], newName: newName)
+        guard row >= 0, row < rows.count else { return nil }
+        switch rows[row] {
+        case .header(let title, let count, let collapsed):
+            let id = NSUserInterfaceItemIdentifier("ColumnGroupHeaderCell")
+            let cell = (tableView.makeView(withIdentifier: id, owner: self) as? ColumnGroupHeaderCellView)
+                ?? ColumnGroupHeaderCellView(identifier: id)
+            cell.configure(title: title, count: count, collapsed: collapsed)
+            cell.onToggle = { [weak self] in
+                self?.toggleGroupCollapse(title: title)
+            }
+            return cell
+        case .item(let item):
+            let identifier = NSUserInterfaceItemIdentifier("cell")
+            let cell = (tableView.makeView(withIdentifier: identifier, owner: self) as? ColumnRowCell)
+                ?? ColumnRowCell(identifier: identifier)
+            cell.configure(with: item)
+            cell.onCommitRename = { [weak self] newName in
+                guard let self, let current = self.fileItem(at: row) else { return }
+                self.performRename(item: current, newName: newName)
+            }
+            return cell
         }
-        return cell
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
@@ -1236,8 +1339,8 @@ final class BrowserColumn: NSView, NSTableViewDataSource, NSTableViewDelegate {
     // MARK: - 拖拽数据源与接收
 
     func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
-        guard row >= 0, row < items.count else { return nil }
-        return items[row].url as NSURL
+        guard let item = fileItem(at: row) else { return nil }
+        return item.url as NSURL
     }
 
     func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, willBeginAt screenPoint: NSPoint, forRowIndexes rowIndexes: IndexSet) {
@@ -1286,8 +1389,8 @@ final class BrowserColumn: NSView, NSTableViewDataSource, NSTableViewDelegate {
         }
         let destURL: URL
         let highlightRow: Int?
-        if row >= 0, row < items.count, items[row].isDirectory {
-            destURL = items[row].url
+        if let target = fileItem(at: row), target.isDirectory {
+            destURL = target.url
             tableView.setDropRow(row, dropOperation: .on)
             highlightRow = row
         } else {
@@ -1305,8 +1408,8 @@ final class BrowserColumn: NSView, NSTableViewDataSource, NSTableViewDelegate {
         let urls = FileOperations.readURLs(from: info)
         guard !urls.isEmpty else { return false }
         let destURL: URL
-        if row >= 0, row < items.count, items[row].isDirectory {
-            destURL = items[row].url
+        if let target = fileItem(at: row), target.isDirectory {
+            destURL = target.url
         } else {
             destURL = url
         }
@@ -1349,6 +1452,37 @@ final class BrowserColumn: NSView, NSTableViewDataSource, NSTableViewDelegate {
 }
 
 // MARK: - 访达风格圆角行视图（已抽至 UI/Components/RoundedSelectionRowView.swift）
+
+// MARK: - 分栏分组头单元格（薄封装，复用共享组件 GroupHeaderContentView，统一高度 28pt）
+
+private final class ColumnGroupHeaderCellView: NSTableCellView {
+
+    private let headerView = GroupHeaderContentView(horizontalInset: 10)
+
+    var onToggle: (() -> Void)? {
+        get { headerView.onToggle }
+        set { headerView.onToggle = newValue }
+    }
+
+    init(identifier: NSUserInterfaceItemIdentifier) {
+        super.init(frame: .zero)
+        self.identifier = identifier
+        headerView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(headerView)
+        NSLayoutConstraint.activate([
+            headerView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            headerView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            headerView.topAnchor.constraint(equalTo: topAnchor),
+            headerView.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func configure(title: String, count: Int, collapsed: Bool) {
+        headerView.configure(title: title, count: count, collapsed: collapsed)
+    }
+}
 
 // MARK: - 单元格
 

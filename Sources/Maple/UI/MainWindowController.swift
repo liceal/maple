@@ -193,6 +193,88 @@ final class ToolbarViewModeView: SquareToolbarButton {
     }
 }
 
+/// 工具栏里的分组方式下拉切换按钮（1:1 对标 macOS 访达右上角「分组方式」按钮：
+/// 图标 `square.grid.3x1.below.line.grid.1x2` + 下拉小箭头，点击弹出「无 / 分隔线 / 名称 / 种类 / 应用程序 / 上次打开日期 / 添加日期 / 修改日期 / 创建日期 / 大小 / 标签」）。
+final class ToolbarGroupModeView: SquareToolbarButton {
+
+    var onPick: ((GroupMode) -> Void)?
+
+    private var currentMode: GroupMode = .none
+
+    init() {
+        super.init(width: 44, height: SquareToolbarButton.side)
+        toolTip = "更改项目的分组方式".localized
+        image = Self.dropdownIcon
+        setSelected(.none)
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        buttonWidth = 44
+        toolTip = "更改项目的分组方式".localized
+        image = Self.dropdownIcon
+        setSelected(.none)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func mouseDown(with event: NSEvent) {
+        let menu = NSMenu()
+        var selectedItem: NSMenuItem?
+
+        let noneItem = NSMenuItem(title: GroupMode.none.title, action: #selector(picked(_:)), keyEquivalent: "")
+        noneItem.target = self
+        noneItem.representedObject = GroupMode.none.rawValue
+        if currentMode == .none {
+            noneItem.state = .on
+            selectedItem = noneItem
+        }
+        menu.addItem(noneItem)
+        menu.addItem(.separator())
+
+        for mode in GroupMode.allCases where mode != .none {
+            let item = NSMenuItem(title: mode.title, action: #selector(picked(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = mode.rawValue
+            if mode == currentMode {
+                item.state = .on
+                selectedItem = item
+            } else {
+                item.state = .off
+            }
+            menu.addItem(item)
+        }
+
+        isOn = true
+        menu.popUp(positioning: selectedItem, at: NSPoint(x: -6, y: 2), in: self)
+        isOn = false
+        refreshHoverState()
+    }
+
+    private static let dropdownIcon: NSImage? = {
+        let symbolName = NSImage(systemSymbolName: "square.grid.3x1.below.line.grid.1x2", accessibilityDescription: nil) != nil
+            ? "square.grid.3x1.below.line.grid.1x2"
+            : "rectangle.3.group"
+        return Theme.dropdownSymbol(symbolName, size: 15)
+    }()
+
+    func setSelected(_ mode: GroupMode) {
+        if image !== Self.dropdownIcon {
+            image = Self.dropdownIcon
+        }
+        guard currentMode != mode else { return }
+        currentMode = mode
+        contentTintColor = (mode == .none) ? nil : .controlAccentColor
+    }
+
+    @objc private func picked(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let mode = GroupMode(rawValue: raw) else { return }
+        setSelected(mode)
+        onPick?(mode)
+    }
+}
+
 // MARK: - 主窗口控制器
 
 final class MainWindowController: NSWindowController, NSWindowDelegate, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
@@ -207,6 +289,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, QLPrevie
     private(set) var searchButton: SquareToolbarButton!
     private(set) var navView: ToolbarNavView!
     private(set) var viewModeView: ToolbarViewModeView!
+    private(set) var groupModeView: ToolbarGroupModeView!
 
     private var displayOptionsPopover: NSPopover?
     private var layoutPicker: LayoutPickerController?
@@ -322,11 +405,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, QLPrevie
                 self?.sidebar.select(url: pane.currentURL)
             }
             self?.syncToolbarViewMode()
+            self?.syncToolbarGroupMode()
             self?.updateNavTitle()
         }
         workspace.onViewModeChange = { [weak self] _ in
             self?.syncToolbarViewMode()
+            self?.syncToolbarGroupMode()
             self?.updateNavTitle()
+        }
+        workspace.onGroupModeChange = { [weak self] _ in
+            self?.syncToolbarGroupMode()
         }
         workspace.onFavoritesChange = { [weak self] in
             self?.sidebar.reload()
@@ -411,6 +499,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, QLPrevie
 
         navView = chrome.navView
         viewModeView = chrome.viewModeView
+        groupModeView = chrome.groupModeView
         searchButton = chrome.searchButton
         moreButton = chrome.moreButton
         layoutButton = chrome.layoutButton
@@ -441,6 +530,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, QLPrevie
             self?.syncToolbarViewMode()
         }
 
+        groupModeView.onPick = { [weak self] mode in
+            self?.pane()?.applyGroup(mode)
+            self?.syncToolbarGroupMode()
+        }
+
         let dragStrip = ChromeDragStrip()
         dragStrip.translatesAutoresizingMaskIntoConstraints = false
         dragStrip.onDragArea = { [weak self] event in
@@ -461,6 +555,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, QLPrevie
         ])
 
         syncToolbarViewMode()
+        syncToolbarGroupMode()
         updateNavTitle()
         updateLayoutButton()
     }
@@ -499,6 +594,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, QLPrevie
     func syncToolbarViewMode() {
         guard let viewModeView, let mode = workspace.focusedPane?.viewMode else { return }
         viewModeView.setSelected(mode)
+    }
+
+    func syncToolbarGroupMode() {
+        guard let groupModeView, let mode = workspace.focusedPane?.groupMode else { return }
+        groupModeView.setSelected(mode)
     }
 
     func updateNavTitle() {
@@ -760,10 +860,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, QLPrevie
 
         menu.addItem(.separator())
 
-        let groupItem = NSMenuItem(title: "使用群组".localized, action: nil, keyEquivalent: "")
+        let groupItem = NSMenuItem(title: "分组方式".localized, action: nil, keyEquivalent: "")
         let groupMenu = NSMenu()
         groupMenu.autoenablesItems = false
-        for mode in GroupMode.allCases {
+        for (idx, mode) in GroupMode.allCases.enumerated() {
+            if idx == 1 { groupMenu.addItem(.separator()) }
             let item = NSMenuItem(title: mode.title, action: #selector(groupPicked(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = mode.rawValue

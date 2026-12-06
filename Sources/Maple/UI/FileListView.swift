@@ -233,6 +233,7 @@ final class FileListView: NSView {
     private var badgeCenterYConstraint: NSLayoutConstraint!
     private var topLevel: [Any] = []
     private var sections: [FileSection] = []
+    private var collapseState = GroupCollapseState()
     /// 展开状态按路径记住，刷新/排序后仍然保持
     private var expandedPaths: Set<String> = []
     /// 当前列布局：表头、列分隔线、行内单元格共用同一套文档坐标（列表文档左沿为 0）。
@@ -370,6 +371,10 @@ final class FileListView: NSView {
                 return cell.isPointInName(point, in: self.outline)
             }
             return false
+        }
+        outline.onToggleGroup = { [weak self] title in
+            self?.onActivate?()
+            self?.toggleGroupCollapse(title: title)
         }
 
         NotificationCenter.default.addObserver(forName: .zebraStripesDidChange, object: nil, queue: .main) { [weak self] _ in
@@ -680,7 +685,18 @@ final class FileListView: NSView {
     func update(sections: [FileSection]) {
         let previous = selectedURLs()
         self.sections = sections
+        collapseState.prune(keeping: sections)
+        rebuildTopLevelNodes(restoring: previous)
+    }
 
+    private func toggleGroupCollapse(title: String) {
+        let previous = selectedURLs()
+        collapseState.toggle(title)
+        rebuildTopLevelNodes(restoring: previous)
+        onSelectionChange?(selectedURLs())
+    }
+
+    private func rebuildTopLevelNodes(restoring previousSelection: Set<URL>) {
         // 按路径收集旧节点以便复用：保持对象身份，已展开的文件夹在刷新后不会被 NSOutlineView 收起
         var pool: [String: FileNode] = [:]
         collectNodes(topLevel.compactMap { $0 as? FileNode }, into: &pool)
@@ -689,13 +705,16 @@ final class FileListView: NSView {
         for section in sections {
             if !section.title.isEmpty {
                 nodes.append(GroupNode(title: section.title, count: section.items.count))
+                if collapseState.isCollapsed(section.title) {
+                    continue
+                }
             }
             nodes.append(contentsOf: section.items.map { reuseNode(for: $0, pool: pool) })
         }
         topLevel = nodes
         outline.reloadData()
         restoreExpansion()
-        restoreSelection(previous)
+        restoreSelection(previousSelection)
     }
 
     /// 搜索专用列表展示：纯粹展示当前搜索命中的条目，不显示父级别，且全部初始保持折叠（不展开），用户点击三角可手动就地展开
@@ -1212,20 +1231,17 @@ extension FileListView: NSOutlineViewDataSource, NSOutlineViewDelegate {
 
     func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
         if item is GroupNode {
-            let row = outlineView.row(forItem: item)
-            return row <= 0 ? 22 : 28
+            return GroupHeaderContentView.height
         }
         return rowHeight
     }
 
     func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
         if item is GroupNode {
-            let row = outlineView.row(forItem: item)
             let identifier = NSUserInterfaceItemIdentifier("GroupTableRowView")
             let rowView = (outlineView.makeView(withIdentifier: identifier, owner: self) as? GroupTableRowView)
                 ?? GroupTableRowView()
             rowView.identifier = identifier
-            rowView.isFirstGroup = (row <= 0)
             return rowView
         }
         let identifier = NSUserInterfaceItemIdentifier("FileListRowView")
@@ -1237,11 +1253,14 @@ extension FileListView: NSOutlineViewDataSource, NSOutlineViewDelegate {
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         if let group = item as? GroupNode {
-            let row = outlineView.row(forItem: item)
             let identifier = NSUserInterfaceItemIdentifier("group")
             let cell = (outlineView.makeView(withIdentifier: identifier, owner: self) as? GroupRowCell)
                 ?? GroupRowCell(identifier: identifier)
-            cell.configure(title: group.title, count: group.count, isFirst: row <= 0)
+            cell.configure(title: group.title, count: group.count, collapsed: collapseState.isCollapsed(group.title))
+            cell.onToggle = { [weak self] in
+                self?.onActivate?()
+                self?.toggleGroupCollapse(title: group.title)
+            }
             return cell
         }
         guard let node = node(of: item) else { return nil }
@@ -1650,6 +1669,10 @@ final class KeyOutlineView: NSOutlineView {
     }
 
     override func frameOfCell(atColumn column: Int, row: Int) -> NSRect {
+        if column == 0, item(atRow: row) is FileListView.GroupNode {
+            let rowRect = rect(ofRow: row)
+            return NSRect(x: 0, y: rowRect.origin.y, width: bounds.width, height: rowRect.height)
+        }
         var rect = super.frameOfCell(atColumn: column, row: row)
         if column == 0 {
             rect.origin.x += Self.leftIndentOffset
@@ -1658,6 +1681,7 @@ final class KeyOutlineView: NSOutlineView {
         return rect
     }
 
+    var onToggleGroup: ((String) -> Void)?
     private var pendingRenameWorkItem: DispatchWorkItem?
     private var mouseDidDrag = false
     /// 列布局要求的最少文档宽度（超出可视区域宽度时激活水平滚动）。
@@ -1789,13 +1813,17 @@ final class KeyOutlineView: NSOutlineView {
         window?.makeFirstResponder(self)
         NSCursor.arrow.set()
 
-        // 点击空白处或分组标题行：空白处支持按住上拉/下拉无框多选（自动跳过分组标题行）
-        guard row >= 0, !isGroup else {
-            if row < 0 {
-                BlankAreaMarqueeSelector.track(in: self, startEvent: event) { [weak self] r in
-                    guard let self else { return false }
-                    return !(self.item(atRow: r) is FileListView.GroupNode)
-                }
+        // 点击分组标题行：收起/展开该分组；点击空白处：支持按住上拉/下拉无框多选
+        if isGroup {
+            if let group = item(atRow: row) as? FileListView.GroupNode {
+                onToggleGroup?(group.title)
+            }
+            return
+        }
+        guard row >= 0 else {
+            BlankAreaMarqueeSelector.track(in: self, startEvent: event) { [weak self] r in
+                guard let self else { return false }
+                return !(self.item(atRow: r) is FileListView.GroupNode)
             }
             return
         }
@@ -2583,42 +2611,29 @@ private final class FileRowCell: NSTableCellView {
 }
 
 private final class GroupRowCell: NSTableCellView {
-    private let label = NSTextField(labelWithString: "")
-    private let countLabel = NSTextField(labelWithString: "")
-    var isFirstGroup: Bool = false
-    override var isFlipped: Bool { true }
+    private let headerView = GroupHeaderContentView(horizontalInset: 12)
+
+    var onToggle: (() -> Void)? {
+        get { headerView.onToggle }
+        set { headerView.onToggle = newValue }
+    }
 
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
         self.identifier = identifier
-
-        label.translatesAutoresizingMaskIntoConstraints = true
-        label.autoresizingMask = []
-        label.font = .systemFont(ofSize: 11, weight: .semibold)
-        label.textColor = .secondaryLabelColor
-        addSubview(label)
-
-        countLabel.translatesAutoresizingMaskIntoConstraints = true
-        countLabel.autoresizingMask = []
-        countLabel.font = .systemFont(ofSize: 10.5)
-        countLabel.textColor = .tertiaryLabelColor
-        addSubview(countLabel)
+        headerView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(headerView)
+        NSLayoutConstraint.activate([
+            headerView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            headerView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            headerView.topAnchor.constraint(equalTo: topAnchor),
+            headerView.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    override func layout() {
-        super.layout()
-        let textH: CGFloat = 14
-        let y = isFirstGroup ? (bounds.height - textH) / 2 : bounds.height - textH - 4
-        label.frame = NSRect(x: 12, y: y, width: 220, height: textH)
-        countLabel.frame = NSRect(x: 12 + label.intrinsicContentSize.width + 6, y: y, width: 60, height: textH)
-    }
-
-    func configure(title: String, count: Int, isFirst: Bool) {
-        self.isFirstGroup = isFirst
-        label.stringValue = title.uppercased()
-        countLabel.stringValue = "\(count)"
-        needsLayout = true
+    func configure(title: String, count: Int, collapsed: Bool) {
+        headerView.configure(title: title, count: count, collapsed: collapsed)
     }
 }
