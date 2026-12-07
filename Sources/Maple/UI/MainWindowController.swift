@@ -370,6 +370,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, QLPrevie
             self?.workspace.showAllTagsInFocusedPane()
             self?.updateNavTitle()
         }
+        sidebar.onSelectShared = { [weak self] in
+            self?.workspace.showSharedInFocusedPane()
+            self?.updateNavTitle()
+        }
         workspace.onRequestDeleteTag = { [weak self] tag in
             self?.sidebar.confirmAndDeleteTag(named: tag)
         }
@@ -399,6 +403,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, QLPrevie
         workspace.onFocusChange = { [weak self] pane in
             if pane.isAllTagsMode {
                 self?.sidebar.selectAllTagsRow(scrollToVisible: false)
+            } else if pane.isSharedView {
+                self?.sidebar.selectSharedRow(scrollToVisible: false)
             } else if let tag = pane.tagName, pane.isTagView {
                 self?.sidebar.select(tag: tag)
             } else {

@@ -184,6 +184,9 @@ final class PaneView: NSView, NSMenuDelegate {
     private(set) var isAllTagsMode: Bool = false
     private var viewModeBeforeTag: ViewMode?
     var isTagView: Bool { tagName != nil || isAllTagsMode }
+    /// iCloud「共享」虚拟视图：实时列出所有 iCloud 协作共享项目。
+    private let sharedSearch = SharedFilesSearch()
+    private(set) var isSharedView: Bool = false
     /// 是否处于被清空未选中状态（例如所选标签被删除）
     private(set) var isCleared: Bool = false
     private var tagPopover: NSPopover?
@@ -783,6 +786,9 @@ final class PaneView: NSView, NSMenuDelegate {
     }
 
     func reload() {
+        if isSharedView {
+            return
+        }
         if isCleared {
             items = []
             trashPermissionActionsStack.isHidden = true
@@ -882,6 +888,10 @@ final class PaneView: NSView, NSMenuDelegate {
     /// 顶栏面包屑跟随当前视图的「显示位置」：分栏模式下是选中的文件夹/文件，
     /// 列表与图标模式下就是窗格所在目录。
     private func refreshPathBar() {
+        if isSharedView {
+            pathBar.setBadge(title: "共享".localized, color: SidebarCategory.icloud.iconTintColor)
+            return
+        }
         if let tagName {
             pathBar.setBadge(title: tagName, color: Tags.color(named: tagName))
             return
@@ -937,6 +947,7 @@ final class PaneView: NSView, NSMenuDelegate {
 
     /// 侧栏点击「所有标签…」：仿访达显示左侧全部标签分栏 + 右侧对应标签文件视图
     func showAllTags(selecting initialTag: String? = nil) {
+        leaveSharedMode()
         isCleared = false
         if tagName == nil && !isAllTagsMode {
             viewModeBeforeTag = viewMode
@@ -977,6 +988,7 @@ final class PaneView: NSView, NSMenuDelegate {
 
     /// 侧栏点击标签：平铺列出所有带该标签的项目（与访达一致）。
     func showTag(_ name: String) {
+        leaveSharedMode()
         isCleared = false
         isAllTagsMode = false
         syncAllTagsColumnVisibility()
@@ -1036,8 +1048,41 @@ final class PaneView: NSView, NSMenuDelegate {
         delegate?.paneDidActivate(self)
     }
 
+    /// 侧栏点击 iCloud「共享」：实时列出所有共享项目（与访达一致）。
+    func showShared() {
+        leaveTagMode()
+        isCleared = false
+        isSharedView = true
+        activate()
+        items = []
+        emptyLabel.stringValue = "正在查找共享项目…".localized
+        emptyLabel.isHidden = false
+        applyOrganization()
+        refreshPathBar()
+        updateNavigationButtons()
+        updateStatus()
+        sharedSearch.start { [weak self] found in
+            guard let self, self.isSharedView else { return }
+            self.items = found
+            self.emptyLabel.stringValue = "没有共享项目".localized
+            self.emptyLabel.isHidden = !self.items.isEmpty
+            self.applyOrganization()
+            self.updateStatus()
+        }
+    }
+
+    private func leaveSharedMode() {
+        guard isSharedView else { return }
+        sharedSearch.stop()
+        isSharedView = false
+        pathBar.clearBadge()
+        emptyLabel.stringValue = "文件夹为空".localized
+        emptyLabel.isHidden = true
+    }
+
     /// 离开标签视图：恢复进入前的显示方式，地址栏回到真实目录。
     private func leaveTagMode() {
+        leaveSharedMode()
         isCleared = false
         guard tagName != nil || isAllTagsMode else { return }
         tagSearch.cancel()
@@ -1084,7 +1129,7 @@ final class PaneView: NSView, NSMenuDelegate {
         case .gallery:
             galleryView.update(sections: sections)
         case .columns:
-            if isTagView || isCleared {
+            if isTagView || isSharedView || isCleared {
                 columnView.refreshWithCustomItems(items, sort: sortField, ascending: ascending, group: groupMode)
             } else {
                 columnView.refresh(root: currentURL, sort: sortField, ascending: ascending, group: groupMode)
@@ -1094,26 +1139,31 @@ final class PaneView: NSView, NSMenuDelegate {
     }
 
     private func handleDroppedFiles(_ urls: [URL], destinationDirectory: URL, isCopy: Bool) {
-        let pairs = FileOperations.transferWithMapping(urls: urls, to: destinationDirectory, isCopy: isCopy)
-        let created = pairs.map(\.destination)
-        if !pairs.isEmpty {
-            if isCopy {
-                recordUndoAction(.copy(pairs: pairs.map { (source: $0.source, created: $0.destination) }))
-            } else {
-                recordUndoAction(.move(pairs: pairs.map { (from: $0.source, to: $0.destination) }))
+        // 必须异步延后到 performDragOperation 返回之后再执行拷贝、发通知与 reloadData：
+        // 若在 CoreDrag 拖拽回调尚未结束前同步重建/移除视图，会导致 macOS WindowServer 的拖拽会话卡死，
+        // 表现为首次拖入成功后，后续任何拖入都不再触发 draggingEntered（无绿色 + 号）。
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let pairs = FileOperations.transferWithMapping(urls: urls, to: destinationDirectory, isCopy: isCopy)
+            let created = pairs.map(\.destination)
+            if !pairs.isEmpty {
+                if isCopy {
+                    self.recordUndoAction(.copy(pairs: pairs.map { (source: $0.source, created: $0.destination) }))
+                } else {
+                    self.recordUndoAction(.move(pairs: pairs.map { (from: $0.source, to: $0.destination) }))
+                }
+                FileOperations.playFileAddedSound()
             }
-            FileOperations.playFileAddedSound()
-        }
-        NotificationCenter.default.post(name: .filesDidChangeOnDisk, object: nil)
-        reload()
-        if !created.isEmpty {
-            select(urls: Set(created))
+            NotificationCenter.default.post(name: .filesDidChangeOnDisk, object: nil)
+            self.reload()
+            if !created.isEmpty {
+                self.select(urls: Set(created))
+            }
         }
     }
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        let urls = FileOperations.readURLs(from: sender)
-        guard !urls.isEmpty else { return [] }
+        guard FileOperations.canAcceptDrop(from: sender) else { return [] }
         return FileOperations.dragOperation(for: sender, destination: currentURL)
     }
 
@@ -1123,10 +1173,16 @@ final class PaneView: NSView, NSMenuDelegate {
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         let urls = FileOperations.readURLs(from: sender)
-        guard !urls.isEmpty else { return false }
-        let isCopy = FileOperations.shouldCopy(for: sender, destination: currentURL)
-        handleDroppedFiles(urls, destinationDirectory: currentURL, isCopy: isCopy)
-        return true
+        if !urls.isEmpty {
+            let isCopy = FileOperations.shouldCopy(for: sender, destination: currentURL)
+            handleDroppedFiles(urls, destinationDirectory: currentURL, isCopy: isCopy)
+            return true
+        }
+        return FileOperations.receiveFilePromises(from: sender, into: currentURL) { [weak self] received in
+            guard let self, !received.isEmpty else { return }
+            self.reload()
+            self.select(urls: Set(received))
+        }
     }
 
     private func applyViewMode() {
@@ -1149,7 +1205,7 @@ final class PaneView: NSView, NSMenuDelegate {
             galleryView.update(sections: sections)
             galleryView.focus()
         case .columns:
-            if isTagView || isCleared {
+            if isTagView || isSharedView || isCleared {
                 columnView.refreshWithCustomItems(items, sort: sortField, ascending: ascending, group: groupMode)
             } else {
                 columnView.refresh(root: currentURL, sort: sortField, ascending: ascending, group: groupMode)
@@ -1325,16 +1381,17 @@ final class PaneView: NSView, NSMenuDelegate {
     /// 顶部工具栏标题用的文件夹名（分栏模式下取当前显示位置）。
     var displayedFolderName: String {
         if isCleared { return "" }
+        if isSharedView { return "共享".localized }
         let base = viewMode == .columns ? columnView.displayURL : currentURL
         if let tagName { return tagName }
         let name = FileManager.default.displayName(atPath: base.path)
         return name.isEmpty ? base.lastPathComponent : name
     }
 
-    /// 是否还有可后退的位置（工具栏箭头用；标签视图与所有标签视图无地址位置，不提供前进后退）。
-    var canGoBack: Bool { !isTagView && !isCleared && !backStack.isEmpty }
-    /// 是否还有可前进的位置（工具栏箭头用；标签视图与所有标签视图无地址位置，不提供前进后退）。
-    var canGoForward: Bool { !isTagView && !isCleared && !forwardStack.isEmpty }
+    /// 是否还有可后退的位置（工具栏箭头用；标签视图、所有标签视图与共享视图无地址位置，不提供前进后退）。
+    var canGoBack: Bool { !isTagView && !isSharedView && !isCleared && !backStack.isEmpty }
+    /// 是否还有可前进的位置（工具栏箭头用；标签视图、所有标签视图与共享视图无地址位置，不提供前进后退）。
+    var canGoForward: Bool { !isTagView && !isSharedView && !isCleared && !forwardStack.isEmpty }
 
     /// 恢复上次的显示方式（不改写全局默认）。
     func restoreViewMode(_ mode: ViewMode) {
@@ -1834,7 +1891,7 @@ final class PaneView: NSView, NSMenuDelegate {
     // MARK: - 文件操作
 
     @objc func createFolder() {
-        guard tagName == nil else { NSSound.beep(); return }
+        guard tagName == nil && !isSharedView else { NSSound.beep(); return }
         let dir = activeDirectoryURL
         let base = "未命名文件夹"
         var candidate = base

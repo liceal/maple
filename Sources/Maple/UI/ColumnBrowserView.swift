@@ -807,8 +807,7 @@ private final class ColumnBoard: NSView {
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
         guard let owner else { return [] }
-        let urls = FileOperations.readURLs(from: sender)
-        guard !urls.isEmpty else { return [] }
+        guard FileOperations.canAcceptDrop(from: sender) else { return [] }
         let destURL = owner.columns.last?.url ?? owner.rootURL
         let op = FileOperations.dragOperation(for: sender, destination: destURL)
         dropHighlightView.frame = bounds
@@ -831,12 +830,14 @@ private final class ColumnBoard: NSView {
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         dropHighlightView.isHidden = true
         guard let owner else { return false }
-        let urls = FileOperations.readURLs(from: sender)
-        guard !urls.isEmpty else { return false }
         let destURL = owner.columns.last?.url ?? owner.rootURL
-        let isCopy = FileOperations.shouldCopy(for: sender, destination: destURL)
-        owner.onDropFiles?(urls, destURL, isCopy)
-        return true
+        let urls = FileOperations.readURLs(from: sender)
+        if !urls.isEmpty {
+            let isCopy = FileOperations.shouldCopy(for: sender, destination: destURL)
+            owner.onDropFiles?(urls, destURL, isCopy)
+            return true
+        }
+        return FileOperations.receiveFilePromises(from: sender, into: destURL)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -991,8 +992,7 @@ final class BrowserColumn: NSView, NSTableViewDataSource, NSTableViewDelegate {
         }
         table.onFallbackValidateDrop = { [weak self] sender in
             guard let self else { return [] }
-            let urls = FileOperations.readURLs(from: sender)
-            guard !urls.isEmpty else { return [] }
+            guard FileOperations.canAcceptDrop(from: sender) else { return [] }
             let op = FileOperations.dragOperation(for: sender, destination: self.url)
             self.updateDropHighlight(targetRow: nil, active: !op.isEmpty)
             return op
@@ -1001,10 +1001,12 @@ final class BrowserColumn: NSView, NSTableViewDataSource, NSTableViewDelegate {
             self?.clearDropHighlight()
             guard let self else { return false }
             let urls = FileOperations.readURLs(from: sender)
-            guard !urls.isEmpty else { return false }
-            let isCopy = FileOperations.shouldCopy(for: sender, destination: self.url)
-            self.onDropFiles?(urls, self.url, isCopy)
-            return true
+            if !urls.isEmpty {
+                let isCopy = FileOperations.shouldCopy(for: sender, destination: self.url)
+                self.onDropFiles?(urls, self.url, isCopy)
+                return true
+            }
+            return FileOperations.receiveFilePromises(from: sender, into: self.url)
         }
         table.urlsForRows = { [weak self] rows in
             guard let self else { return [] }
@@ -1382,8 +1384,7 @@ final class BrowserColumn: NSView, NSTableViewDataSource, NSTableViewDelegate {
     }
 
     func tableView(_ tableView: NSTableView, validateDrop info: any NSDraggingInfo, proposedRow row: Int, proposedDropOperation dropOperation: NSTableView.DropOperation) -> NSDragOperation {
-        let urls = FileOperations.readURLs(from: info)
-        guard !urls.isEmpty else {
+        guard FileOperations.canAcceptDrop(from: info) else {
             clearDropHighlight()
             return []
         }
@@ -1405,22 +1406,23 @@ final class BrowserColumn: NSView, NSTableViewDataSource, NSTableViewDelegate {
 
     func tableView(_ tableView: NSTableView, acceptDrop info: any NSDraggingInfo, row: Int, dropOperation: NSTableView.DropOperation) -> Bool {
         clearDropHighlight()
-        let urls = FileOperations.readURLs(from: info)
-        guard !urls.isEmpty else { return false }
         let destURL: URL
         if let target = fileItem(at: row), target.isDirectory {
             destURL = target.url
         } else {
             destURL = url
         }
-        let isCopy = FileOperations.shouldCopy(for: info, destination: destURL)
-        onDropFiles?(urls, destURL, isCopy)
-        return true
+        let urls = FileOperations.readURLs(from: info)
+        if !urls.isEmpty {
+            let isCopy = FileOperations.shouldCopy(for: info, destination: destURL)
+            onDropFiles?(urls, destURL, isCopy)
+            return true
+        }
+        return FileOperations.receiveFilePromises(from: info, into: destURL)
     }
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        let urls = FileOperations.readURLs(from: sender)
-        guard !urls.isEmpty else {
+        guard FileOperations.canAcceptDrop(from: sender) else {
             clearDropHighlight()
             return []
         }
@@ -1444,10 +1446,12 @@ final class BrowserColumn: NSView, NSTableViewDataSource, NSTableViewDelegate {
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         clearDropHighlight()
         let urls = FileOperations.readURLs(from: sender)
-        guard !urls.isEmpty else { return false }
-        let isCopy = FileOperations.shouldCopy(for: sender, destination: url)
-        onDropFiles?(urls, url, isCopy)
-        return true
+        if !urls.isEmpty {
+            let isCopy = FileOperations.shouldCopy(for: sender, destination: url)
+            onDropFiles?(urls, url, isCopy)
+            return true
+        }
+        return FileOperations.receiveFilePromises(from: sender, into: url)
     }
 }
 

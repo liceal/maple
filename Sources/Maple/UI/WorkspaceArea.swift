@@ -586,6 +586,11 @@ final class WorkspaceArea: NSView {
         (focusedPane ?? panes.first)?.showAllTags(selecting: initialTag)
     }
 
+    /// 侧栏点击 iCloud「共享」：交给焦点窗格展示共享项目。
+    func showSharedInFocusedPane() {
+        (focusedPane ?? panes.first)?.showShared()
+    }
+
     /// 查询是否有窗格正在展示指定标签
     func isShowingTag(_ tag: String) -> Bool {
         panes.contains(where: { $0.isTagView && $0.tagName == tag })

@@ -20,6 +20,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var settingsController: SettingsWindowController?
+    private let launchTimestamp: TimeInterval = ProcessInfo.processInfo.systemUptime
+    private var handledExternalOpenOnLaunch = false
 
     override init() {
         super.init()
@@ -27,6 +29,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // MARK: 启动
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        registerRevealAppleEventHandler()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppSettings.applyAppearance()
@@ -49,7 +55,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
 
         buildMenu()
-        _ = createMainWindow(openURL: nil)
+        if windowControllers.isEmpty && !handledExternalOpenOnLaunch {
+            _ = createMainWindow(openURL: nil)
+        }
 
         #if APP_STORE
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
@@ -235,52 +243,99 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         createMainWindow(openURL: nil)
     }
 
-    // MARK: - 外部打开文件/文件夹处理（作为默认文件管理器）
+    // MARK: - 外部打开文件/文件夹处理（作为默认文件管理器 / NSFileViewer）
+
+    /// 注册系统 `reveal` (`misc`/`mvis`) Apple Event 处理：
+    /// 微信、Chrome、VS Code 等调用「在访达中显示」(`NSWorkspace.activateFileViewerSelecting`) 时会直接路由到这里。
+    private func registerRevealAppleEventHandler() {
+        let miscClass = AEEventClass(0x6D697363) // 'misc'
+        let mvisEvent = AEEventID(0x6D766973)    // 'mvis' (reveal)
+        NSAppleEventManager.shared().setEventHandler(
+            self,
+            andSelector: #selector(handleRevealAppleEvent(_:withReplyEvent:)),
+            forEventClass: miscClass,
+            andEventID: mvisEvent
+        )
+    }
+
+    @objc private func handleRevealAppleEvent(_ event: NSAppleEventDescriptor, withReplyEvent replyEvent: NSAppleEventDescriptor) {
+        guard let directObj = event.paramDescriptor(forKeyword: keyDirectObject) else { return }
+        var urls: [URL] = []
+        if directObj.descriptorType == typeAEList {
+            for i in 1...max(1, directObj.numberOfItems) {
+                if let item = directObj.atIndex(i), let url = urlFromDescriptor(item) {
+                    urls.append(url)
+                }
+            }
+        } else if let url = urlFromDescriptor(directObj) {
+            urls.append(url)
+        }
+        guard !urls.isEmpty else { return }
+        handleExternalOpen(urls: urls)
+    }
+
+    private func urlFromDescriptor(_ descriptor: NSAppleEventDescriptor) -> URL? {
+        if let fileURLDesc = descriptor.coerce(toDescriptorType: typeFileURL),
+           let str = String(data: fileURLDesc.data, encoding: .utf8),
+           let url = URL(string: str) {
+            return url
+        }
+        if let str = descriptor.stringValue {
+            if str.hasPrefix("file://"), let url = URL(string: str) {
+                return url
+            }
+            if str.hasPrefix("/") {
+                return URL(fileURLWithPath: str)
+            }
+        }
+        return nil
+    }
 
     func application(_ application: NSApplication, openFiles filenames: [String]) {
-        guard let first = filenames.first else { return }
-        let url = URL(fileURLWithPath: first)
-        handleExternalOpen(url: url)
+        let urls = filenames.map { URL(fileURLWithPath: $0) }
+        if !urls.isEmpty {
+            handleExternalOpen(urls: urls)
+        }
         application.reply(toOpenOrPrint: .success)
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard let first = urls.first else { return }
-        handleExternalOpen(url: first)
+        guard !urls.isEmpty else { return }
+        handleExternalOpen(urls: urls)
     }
 
-    private func handleExternalOpen(url: URL) {
+    private func handleExternalOpen(urls: [URL]) {
+        guard let first = urls.first else { return }
+        handledExternalOpenOnLaunch = true
         var isDir: ObjCBool = false
-        let exists = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
+        let exists = FileManager.default.fileExists(atPath: first.path, isDirectory: &isDir)
+        let isPackage = NSWorkspace.shared.isFilePackage(atPath: first.path)
         let targetFolder: URL
-        let selectTarget: URL?
-        if exists {
-            if isDir.boolValue {
-                targetFolder = url
-                selectTarget = nil
-            } else {
-                targetFolder = url.deletingLastPathComponent().standardizedFileURL
-                selectTarget = url.standardizedFileURL
-            }
+        let selectTargets: Set<URL>
+
+        if exists && isDir.boolValue && !isPackage && urls.count == 1 {
+            targetFolder = first.standardizedFileURL
+            selectTargets = []
         } else {
-            targetFolder = url
-            selectTarget = nil
+            targetFolder = first.deletingLastPathComponent().standardizedFileURL
+            selectTargets = Set(urls.map { $0.standardizedFileURL })
         }
 
+        let isFreshLaunch = (ProcessInfo.processInfo.systemUptime - launchTimestamp) < 1.0
         let mode = AppSettings.externalFolderOpenMode
-        if mode == "window" || windowControllers.isEmpty {
+        if windowControllers.isEmpty || (mode == "window" && !isFreshLaunch) {
             let ctrl = createMainWindow(openURL: targetFolder)
-            if let selectTarget {
+            if !selectTargets.isEmpty {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                    ctrl.workspace.focusedPane?.select(urls: [selectTarget])
+                    ctrl.workspace.focusedPane?.select(urls: selectTargets)
                 }
             }
         } else {
-            guard let ctrl = activeController else {
+            guard let ctrl = activeController ?? windowControllers.first else {
                 let newCtrl = createMainWindow(openURL: targetFolder)
-                if let selectTarget {
+                if !selectTargets.isEmpty {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                        newCtrl.workspace.focusedPane?.select(urls: [selectTarget])
+                        newCtrl.workspace.focusedPane?.select(urls: selectTargets)
                     }
                 }
                 return
@@ -295,9 +350,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ctrl.workspace.openInFocusedPane(targetFolder)
             ctrl.sidebar.select(url: targetFolder)
             ctrl.updateNavTitle()
-            if let selectTarget {
+            if !selectTargets.isEmpty {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                    ctrl.workspace.focusedPane?.select(urls: [selectTarget])
+                    ctrl.workspace.focusedPane?.select(urls: selectTargets)
                 }
             }
         }

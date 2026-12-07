@@ -21,7 +21,7 @@ enum DefaultFileManager {
         return current.caseInsensitiveCompare(mapleBundleId) == .orderedSame
     }
 
-    /// 将 Maple 设为系统默认文件管理器（public.folder 与 public.directory）
+    /// 将 Maple 设为系统默认文件管理器（public.folder 与 public.directory；不修改全局 NSFileViewer 以免影响微信等沙盒应用）
     @discardableResult
     static func setAsDefault() -> Bool {
         let status1 = LSSetDefaultRoleHandlerForContentType("public.folder" as CFString, .all, mapleBundleId as CFString)

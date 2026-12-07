@@ -556,8 +556,7 @@ final class FileGalleryView: NSView {
     // MARK: - 舞台区域兜底接收拖拽
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        let urls = FileOperations.readURLs(from: sender)
-        guard !urls.isEmpty, let destURL = currentFolderURL else {
+        guard FileOperations.canAcceptDrop(from: sender), let destURL = currentFolderURL else {
             dropHighlightView.isHidden = true
             return []
         }
@@ -580,11 +579,14 @@ final class FileGalleryView: NSView {
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         dropHighlightView.isHidden = true
+        guard let destURL = currentFolderURL else { return false }
         let urls = FileOperations.readURLs(from: sender)
-        guard !urls.isEmpty, let destURL = currentFolderURL else { return false }
-        let isCopy = FileOperations.shouldCopy(for: sender, destination: destURL)
-        onDropFiles?(urls, destURL, isCopy)
-        return true
+        if !urls.isEmpty {
+            let isCopy = FileOperations.shouldCopy(for: sender, destination: destURL)
+            onDropFiles?(urls, destURL, isCopy)
+            return true
+        }
+        return FileOperations.receiveFilePromises(from: sender, into: destURL)
     }
 }
 
@@ -835,8 +837,8 @@ private final class GalleryCollectionView: NSCollectionView {
     // MARK: 统一拖入接收
 
     private func resolveDropTarget(for sender: any NSDraggingInfo) -> ([URL], URL, IndexPath?)? {
+        guard FileOperations.canAcceptDrop(from: sender) else { return nil }
         let urls = FileOperations.readURLs(from: sender)
-        guard !urls.isEmpty else { return nil }
         let localPoint = convert(sender.draggingLocation, from: nil)
         if let ip = indexPathForItem(at: localPoint), let item = itemProvider?(ip), item.isDirectory {
             return (urls, item.url, ip)
@@ -901,9 +903,12 @@ private final class GalleryCollectionView: NSCollectionView {
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         clearDropHighlight()
         guard let (urls, destURL, _) = resolveDropTarget(for: sender) else { return false }
-        let isCopy = FileOperations.shouldCopy(for: sender, destination: destURL)
-        onDropFiles?(urls, destURL, isCopy)
-        return true
+        if !urls.isEmpty {
+            let isCopy = FileOperations.shouldCopy(for: sender, destination: destURL)
+            onDropFiles?(urls, destURL, isCopy)
+            return true
+        }
+        return FileOperations.receiveFilePromises(from: sender, into: destURL)
     }
 }
 

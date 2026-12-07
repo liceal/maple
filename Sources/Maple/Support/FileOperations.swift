@@ -13,10 +13,78 @@ extension Notification.Name {
 
 enum FileOperations {
 
-    static let supportedDragTypes: [NSPasteboard.PasteboardType] = [
-        .fileURL,
-        NSPasteboard.PasteboardType("NSFilenamesPboardType")
-    ]
+    static let supportedDragTypes: [NSPasteboard.PasteboardType] = {
+        var types: [NSPasteboard.PasteboardType] = [
+            .fileURL,
+            NSPasteboard.PasteboardType("NSFilenamesPboardType")
+        ]
+        for promised in NSFilePromiseReceiver.readableDraggedTypes {
+            let pt = NSPasteboard.PasteboardType(promised)
+            if !types.contains(pt) {
+                types.append(pt)
+            }
+        }
+        return types
+    }()
+
+    private static let filePromiseQueue: OperationQueue = {
+        let q = OperationQueue()
+        q.name = "com.maple.filePromiseReceiver"
+        q.qualityOfService = .userInitiated
+        return q
+    }()
+
+    /// 判断拖拽粘贴板中是否包含延迟落盘的文件承诺（微信聊天框图片/附件、Safari 拖图、照片/邮件附件等）。
+    static func hasFilePromises(in info: NSDraggingInfo) -> Bool {
+        info.draggingPasteboard.canReadObject(forClasses: [NSFilePromiseReceiver.self], options: nil)
+    }
+
+    /// 判断拖拽粘贴板是否包含可接收的本地文件或文件承诺。
+    static func canAcceptDrop(from info: NSDraggingInfo) -> Bool {
+        !readURLs(from: info).isEmpty || hasFilePromises(in: info)
+    }
+
+    /// 接收微信/浏览器/邮件等外部应用拖入的文件承诺（`NSFilePromiseReceiver`），异步落盘到目标目录后刷新界面。
+    @discardableResult
+    static func receiveFilePromises(from info: NSDraggingInfo,
+                                    into destinationDirectory: URL,
+                                    onCompleted: (([URL]) -> Void)? = nil) -> Bool {
+        guard let receivers = info.draggingPasteboard.readObjects(
+            forClasses: [NSFilePromiseReceiver.self],
+            options: nil
+        ) as? [NSFilePromiseReceiver], !receivers.isEmpty else {
+            return false
+        }
+
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var receivedURLs: [URL] = []
+
+        for receiver in receivers {
+            group.enter()
+            receiver.receivePromisedFiles(atDestination: destinationDirectory,
+                                          options: [:],
+                                          operationQueue: filePromiseQueue) { fileURL, error in
+                if let error {
+                    NSLog("[Maple FileOperations] File promise failed: \(error)")
+                } else {
+                    lock.lock()
+                    receivedURLs.append(fileURL.standardizedFileURL)
+                    lock.unlock()
+                }
+                group.leave()
+            }
+        }
+
+        group.notify(queue: .main) {
+            if !receivedURLs.isEmpty {
+                playFileAddedSound()
+                NotificationCenter.default.post(name: .filesDidChangeOnDisk, object: nil)
+            }
+            onCompleted?(receivedURLs)
+        }
+        return true
+    }
 
     /// 从拖拽粘贴板中读取有效的本地文件 URL 列表（自动将 Finder 的 file reference URL 解析为标准路径 URL）
     static func readURLs(from info: NSDraggingInfo) -> [URL] {

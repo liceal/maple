@@ -3,7 +3,7 @@ import AppKit
 /// 侧栏数据节点：分组标题（.group）、文件夹（.folder）、远程服务器（.server）、连接服务器入口（.connectServer）或标签（.tag）。
 final class SidebarNode: NSObject {
 
-    enum Kind { case group, folder, server, connectServer, tag, allTags }
+    enum Kind { case group, folder, shared, server, connectServer, tag, allTags }
 
     let kind: Kind
     let title: String
@@ -61,7 +61,7 @@ final class SidebarNode: NSObject {
     /// 是否支持在所属分组内按住拖拽调整位置
     var isReorderable: Bool {
         switch kind {
-        case .folder, .server, .tag:
+        case .folder, .shared, .server, .tag:
             return true
         case .group, .connectServer, .allTags:
             return false
@@ -70,6 +70,9 @@ final class SidebarNode: NSObject {
 
     /// 分组内拖拽排序的稳定唯一标识
     var reorderIdentifier: String {
+        if kind == .shared {
+            return "icloud.shared"
+        }
         if let url {
             return url.standardizedFileURL.path
         }
@@ -93,6 +96,8 @@ final class SidebarView: NSView {
     var onSelectTag: ((String) -> Void)?
     /// 点击「所有标签…」。
     var onSelectAllTags: (() -> Void)?
+    /// 点击 iCloud「共享」。
+    var onSelectShared: (() -> Void)?
     /// 某个标签被移除，通知主窗格清空对应标签视图
     var onTagRemoved: ((String) -> Void)?
     /// 查询窗口是否正在显示某标签
@@ -179,13 +184,23 @@ final class SidebarView: NSView {
         }
     }
     private var reorderState: InteractiveReorderState?
+    private var cloudStorageWatcher: DirectoryWatcher?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         setup()
         reload()
         observeVolumes()
+        observeCloudStorage()
         NotificationCenter.default.addObserver(self, selector: #selector(handleLanguageDidChangeNotification), name: .languageDidChange, object: nil)
+    }
+
+    private func observeCloudStorage() {
+        let root = CloudStorageDiscovery.cloudStorageRootURL
+        guard FileManager.default.fileExists(atPath: root.path) else { return }
+        cloudStorageWatcher = DirectoryWatcher(url: root) { [weak self] in
+            self?.reload()
+        }
     }
 
     @objc private func handleLanguageDidChangeNotification() {
@@ -694,18 +709,23 @@ final class SidebarView: NSView {
         let previousURL = currentURL ?? currentURLProvider?() ?? selectedNode()?.url
         let previousTag = selectedNode()?.tag
         let previousWasAllTags = (selectedNode()?.kind == .allTags)
+        let previousWasShared = (selectedNode()?.kind == .shared)
 
         let wasRestoring = isRestoringSelection
         isRestoringSelection = true
         defer { isRestoringSelection = wasRestoring }
 
         let home = FileManager.default.homeDirectoryForCurrentUser
+        let iCloudDocuments = CloudStorageDiscovery.iCloudDocumentsURL()
+        let iCloudDesktop = CloudStorageDiscovery.iCloudDesktopURL()
         var list: [SidebarNode] = []
 
-        // 1. 个人收藏
+        // 1. 个人收藏（若已开启 iCloud 桌面与文稿同步，桌面/文稿归入 iCloud 分组，与访达保持一致不重复展示）
         if AppSettings.isSidebarCategoryVisible(.favorites) {
             let favorites = SidebarNode(kind: .group, title: SidebarCategory.favorites.title, category: .favorites)
             for (directory, title) in Self.favoriteEntries {
+                if directory == .desktopDirectory && iCloudDesktop != nil { continue }
+                if directory == .documentDirectory && iCloudDocuments != nil { continue }
                 guard let url = FileManager.default.urls(for: directory, in: .userDomainMask).first else { continue }
                 if AppSettings.isFavorite(url) {
                     favorites.children.append(SidebarNode(kind: .folder, title: title, url: url, usesSystemIcon: true, category: .favorites))
@@ -740,18 +760,24 @@ final class SidebarView: NSView {
             list.append(favorites)
         }
 
-        // 2. iCloud
+        // 2. iCloud（1:1 对齐访达：iCloud 云盘 / 文稿 / 桌面 / 共享）
         if AppSettings.isSidebarCategoryVisible(.icloud) {
-            let cloud = home.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs")
-            if FileManager.default.fileExists(atPath: cloud.path) {
+            if let cloud = CloudStorageDiscovery.iCloudDriveURL() {
                 let group = SidebarNode(kind: .group, title: SidebarCategory.icloud.title, category: .icloud)
                 group.children.append(SidebarNode(kind: .folder, title: "iCloud 云盘".localized, url: cloud, symbol: "icloud", category: .icloud))
+                if let docs = iCloudDocuments {
+                    group.children.append(SidebarNode(kind: .folder, title: "文稿".localized, url: docs, symbol: "doc", usesSystemIcon: true, category: .icloud))
+                }
+                if let desktop = iCloudDesktop {
+                    group.children.append(SidebarNode(kind: .folder, title: "桌面".localized, url: desktop, symbol: "menubar.dock.rectangle", usesSystemIcon: true, category: .icloud))
+                }
+                group.children.append(SidebarNode(kind: .shared, title: "共享".localized, symbol: "folder.badge.person.crop", category: .icloud))
                 applySavedOrder(to: group)
                 list.append(group)
             }
         }
 
-        // 3. 位置：本地根卷 + 已挂载的本地外置磁盘，最后是废纸篓
+        // 3. 位置：本地根卷 + 已挂载的本地外置磁盘 + CloudStorage 第三方云盘（如 OneDrive），最后是废纸篓
         if AppSettings.isSidebarCategoryVisible(.locations) {
             let locations = SidebarNode(kind: .group, title: SidebarCategory.locations.title, category: .locations)
             for volume in Self.localVolumeEntries() {
@@ -760,6 +786,14 @@ final class SidebarView: NSView {
                                                       url: volume.url,
                                                       usesSystemIcon: true,
                                                       isEjectableVolume: volume.isEjectable,
+                                                      category: .locations))
+            }
+            for provider in CloudStorageDiscovery.cloudStorageProviders() {
+                locations.children.append(SidebarNode(kind: .folder,
+                                                      title: provider.name,
+                                                      url: provider.url,
+                                                      symbol: provider.symbol,
+                                                      usesSystemIcon: true,
                                                       category: .locations))
             }
             if let trash = Self.trashURL() {
@@ -848,6 +882,8 @@ final class SidebarView: NSView {
 
         if previousWasAllTags {
             selectAllTagsRow(scrollToVisible: false)
+        } else if previousWasShared {
+            selectSharedRow(scrollToVisible: false)
         } else if let tag = previousTag {
             select(tag: tag, scrollToVisible: false)
         } else if let url = previousURL {
@@ -1062,6 +1098,26 @@ final class SidebarView: NSView {
         outline.deselectAll(nil)
     }
 
+    func selectSharedRow(scrollToVisible: Bool = true) {
+        let wasRestoring = isRestoringSelection
+        isRestoringSelection = true
+        defer { isRestoringSelection = wasRestoring }
+
+        for node in nodes {
+            for child in node.children where child.kind == .shared {
+                let row = outline.row(forItem: child)
+                if row >= 0 {
+                    outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+                    if scrollToVisible {
+                        outline.scrollRowToVisible(row)
+                    }
+                }
+                return
+            }
+        }
+        outline.deselectAll(nil)
+    }
+
     // MARK: - 动作
 
     @objc private func handleClick() {
@@ -1073,6 +1129,11 @@ final class SidebarView: NSView {
         if node.kind == .allTags {
             selectAllTagsRow(scrollToVisible: false)
             onSelectAllTags?()
+            return
+        }
+        if node.kind == .shared {
+            selectSharedRow(scrollToVisible: false)
+            onSelectShared?()
             return
         }
         open(node)
@@ -1099,6 +1160,9 @@ final class SidebarView: NSView {
         case .allTags:
             selectAllTagsRow(scrollToVisible: false)
             onSelectAllTags?()
+        case .shared:
+            selectSharedRow(scrollToVisible: false)
+            onSelectShared?()
         case .folder:
             if let url = node.url { onSelect?(url) }
         case .group:
@@ -1810,7 +1874,7 @@ extension SidebarView: NSOutlineViewDataSource, NSOutlineViewDelegate {
     func outlineViewSelectionDidChange(_ notification: Notification) {
         guard !isRestoringSelection else { return }
         guard let node = selectedNode() else { return }
-        if node.kind == .allTags { return }
+        if node.kind == .allTags || node.kind == .shared { return }
         open(node)
     }
 
@@ -1823,6 +1887,11 @@ extension SidebarView: NSOutlineViewDataSource, NSOutlineViewDelegate {
         if node.kind == .allTags {
             selectAllTagsRow(scrollToVisible: false)
             onSelectAllTags?()
+            return
+        }
+        if node.kind == .shared {
+            selectSharedRow(scrollToVisible: false)
+            onSelectShared?()
             return
         }
         open(node)

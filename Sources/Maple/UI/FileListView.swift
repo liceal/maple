@@ -343,8 +343,7 @@ final class FileListView: NSView {
         }
         outline.onFallbackValidateDrop = { [weak self] sender in
             guard let self, let destURL = self.currentFolderURL else { return [] }
-            let urls = FileOperations.readURLs(from: sender)
-            guard !urls.isEmpty else { return [] }
+            guard FileOperations.canAcceptDrop(from: sender) else { return [] }
             let op = FileOperations.dragOperation(for: sender, destination: destURL)
             self.updateDropHighlight(targetRow: nil, active: !op.isEmpty)
             return op
@@ -353,10 +352,12 @@ final class FileListView: NSView {
             self?.clearDropHighlight()
             guard let self, let destURL = self.currentFolderURL else { return false }
             let urls = FileOperations.readURLs(from: sender)
-            guard !urls.isEmpty else { return false }
-            let isCopy = FileOperations.shouldCopy(for: sender, destination: destURL)
-            self.onDropFiles?(urls, destURL, isCopy)
-            return true
+            if !urls.isEmpty {
+                let isCopy = FileOperations.shouldCopy(for: sender, destination: destURL)
+                self.onDropFiles?(urls, destURL, isCopy)
+                return true
+            }
+            return FileOperations.receiveFilePromises(from: sender, into: destURL)
         }
         outline.urlsForRows = { [weak self] rows in
             guard let self else { return [] }
@@ -1348,8 +1349,7 @@ extension FileListView: NSOutlineViewDataSource, NSOutlineViewDelegate {
     }
 
     func outlineView(_ outlineView: NSOutlineView, validateDrop info: any NSDraggingInfo, proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation {
-        let urls = FileOperations.readURLs(from: info)
-        guard !urls.isEmpty else {
+        guard FileOperations.canAcceptDrop(from: info) else {
             clearDropHighlight()
             return []
         }
@@ -1376,8 +1376,6 @@ extension FileListView: NSOutlineViewDataSource, NSOutlineViewDelegate {
 
     func outlineView(_ outlineView: NSOutlineView, acceptDrop info: any NSDraggingInfo, item: Any?, childIndex index: Int) -> Bool {
         clearDropHighlight()
-        let urls = FileOperations.readURLs(from: info)
-        guard !urls.isEmpty else { return false }
         let destURL: URL
         if let fileNode = item as? FileNode, fileNode.item.isDirectory {
             destURL = fileNode.item.url
@@ -1385,16 +1383,19 @@ extension FileListView: NSOutlineViewDataSource, NSOutlineViewDelegate {
             guard let current = currentFolderURL else { return false }
             destURL = current
         }
-        let isCopy = FileOperations.shouldCopy(for: info, destination: destURL)
-        onDropFiles?(urls, destURL, isCopy)
-        return true
+        let urls = FileOperations.readURLs(from: info)
+        if !urls.isEmpty {
+            let isCopy = FileOperations.shouldCopy(for: info, destination: destURL)
+            onDropFiles?(urls, destURL, isCopy)
+            return true
+        }
+        return FileOperations.receiveFilePromises(from: info, into: destURL)
     }
 
     // MARK: 容器兜底接收拖拽（空文件夹或列表下方空白区域）
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        let urls = FileOperations.readURLs(from: sender)
-        guard !urls.isEmpty, let destURL = currentFolderURL else {
+        guard FileOperations.canAcceptDrop(from: sender), let destURL = currentFolderURL else {
             clearDropHighlight()
             return []
         }
@@ -1417,11 +1418,14 @@ extension FileListView: NSOutlineViewDataSource, NSOutlineViewDelegate {
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         clearDropHighlight()
+        guard let destURL = currentFolderURL else { return false }
         let urls = FileOperations.readURLs(from: sender)
-        guard !urls.isEmpty, let destURL = currentFolderURL else { return false }
-        let isCopy = FileOperations.shouldCopy(for: sender, destination: destURL)
-        onDropFiles?(urls, destURL, isCopy)
-        return true
+        if !urls.isEmpty {
+            let isCopy = FileOperations.shouldCopy(for: sender, destination: destURL)
+            onDropFiles?(urls, destURL, isCopy)
+            return true
+        }
+        return FileOperations.receiveFilePromises(from: sender, into: destURL)
     }
 }
 

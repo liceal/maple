@@ -30,6 +30,13 @@ brew install liceal/tap/maple
 
 <br />
 
+<p>
+  如果 Maple 为你的日常效率带来了提升，欢迎点个 ⭐️ Star 或分享给身边的朋友；<br />
+  有任何使用建议或想法，也欢迎随时在 <a href="https://github.com/liceal/maple/issues">Issues</a> 中留言，一起把产品打磨得更好～
+</p>
+
+<br />
+
 [MIT License](LICENSE)
 
 </div>
