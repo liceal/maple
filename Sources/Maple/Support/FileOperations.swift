@@ -86,6 +86,61 @@ enum FileOperations {
         return true
     }
 
+    /// 判断剪贴板中是否包含可直接落盘的图片数据（截图、微信/浏览器复制图片等）。
+    static func hasPasteboardImage(_ pb: NSPasteboard = .general) -> Bool {
+        let imageTypes: [NSPasteboard.PasteboardType] = [
+            .png,
+            .tiff,
+            NSPasteboard.PasteboardType("public.jpeg"),
+            NSPasteboard.PasteboardType("com.compuserve.gif"),
+            NSPasteboard.PasteboardType("org.webmproject.webp")
+        ]
+        if pb.availableType(from: imageTypes) != nil {
+            return true
+        }
+        return pb.canReadObject(forClasses: [NSImage.self], options: nil)
+    }
+
+    /// 从剪贴板提取图片二进制数据及最合适的扩展名：
+    /// 优先无损保留原始 PNG/JPEG/GIF/WebP 数据，TIFF 或通用 NSImage 转为 PNG。
+    static func readPasteboardImageData(_ pb: NSPasteboard = .general) -> (data: Data, ext: String)? {
+        if let png = pb.data(forType: .png), !png.isEmpty {
+            return (png, "png")
+        }
+        let jpegType = NSPasteboard.PasteboardType("public.jpeg")
+        if let jpg = pb.data(forType: jpegType), !jpg.isEmpty {
+            return (jpg, "jpg")
+        }
+        let gifType = NSPasteboard.PasteboardType("com.compuserve.gif")
+        if let gif = pb.data(forType: gifType), !gif.isEmpty {
+            return (gif, "gif")
+        }
+        let webpType = NSPasteboard.PasteboardType("org.webmproject.webp")
+        if let webp = pb.data(forType: webpType), !webp.isEmpty {
+            return (webp, "webp")
+        }
+        if let tiff = pb.data(forType: .tiff),
+           let rep = NSBitmapImageRep(data: tiff),
+           let png = rep.representation(using: .png, properties: [:]) {
+            return (png, "png")
+        }
+        if let image = NSImage(pasteboard: pb),
+           let tiff = image.tiffRepresentation,
+           let rep = NSBitmapImageRep(data: tiff),
+           let png = rep.representation(using: .png, properties: [:]) {
+            return (png, "png")
+        }
+        return nil
+    }
+
+    /// 生成剪贴板粘贴图片的默认文件名（如 `图片 2026-12-09 17.30.34.png`）。
+    static func defaultPastedImageName(ext: String) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        let stamp = formatter.string(from: Date())
+        return "\("图片".localized) \(stamp).\(ext)"
+    }
+
     /// 从拖拽粘贴板中读取有效的本地文件 URL 列表（自动将 Finder 的 file reference URL 解析为标准路径 URL）
     static func readURLs(from info: NSDraggingInfo) -> [URL] {
         let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
@@ -117,17 +172,28 @@ enum FileOperations {
         return mask.contains(.copy) ? .copy : (mask.contains(.move) ? .move : .generic)
     }
 
-    /// 判断拖拽放置时应当复制还是移动：
-    /// 1. 若用户在拖拽时按住了 Option 键，强制执行复制；
-    /// 2. 若拖拽源来自外部程序，或者源路径与目标路径跨越不同磁盘卷，执行复制；
-    /// 3. 本程序内部在同一卷内拖拽，默认执行移动。
+    /// 判断拖拽放置时应当复制还是移动（与系统访达 1:1 一致）：
+    /// 1. 按住 Option 键强制复制；
+    /// 2. 源端仅允许复制（如微信、浏览器、照片等）时复制；
+    /// 3. 按住 Command 键强制移动；
+    /// 4. 同磁盘卷默认移动，跨磁盘卷（如外置硬盘/DMG）默认复制。
     static func shouldCopy(for info: NSDraggingInfo, destination: URL) -> Bool {
-        if NSEvent.modifierFlags.contains(.option) {
+        let mods = NSEvent.modifierFlags
+        if mods.contains(.option) {
             return true
         }
-        guard info.draggingSource != nil else {
-            // 来自外部应用（如其他程序或访达窗口），安全起见默认复制
+        if !info.draggingSourceOperationMask.contains(.move) {
             return true
+        }
+        if mods.contains(.command) {
+            return false
+        }
+        if let first = readURLs(from: info).first {
+            let srcVol = try? first.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject
+            let dstVol = try? destination.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject
+            if let srcVol, let dstVol, !srcVol.isEqual(dstVol) {
+                return true
+            }
         }
         return false
     }

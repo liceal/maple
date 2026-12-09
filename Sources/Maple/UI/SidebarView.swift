@@ -2125,7 +2125,9 @@ extension SidebarView: NSOutlineViewDataSource, NSOutlineViewDelegate {
                 insertAt += 1
             }
             AppSettings.setSidebarSectionOrder(currentIds, for: .favorites)
-            reload()
+            RunLoop.main.perform(inModes: [.default]) { [weak self] in
+                self?.reload()
+            }
             return true
         }
 
@@ -2136,16 +2138,24 @@ extension SidebarView: NSOutlineViewDataSource, NSOutlineViewDelegate {
         let urls = FileOperations.readURLs(from: info)
         guard !urls.isEmpty else { return false }
         if node.isTrash {
-            FileOperations.playTrashSound()
-            NSWorkspace.shared.recycle(urls) { _, _ in
-                NotificationCenter.default.post(name: .filesDidChangeOnDisk, object: nil)
+            RunLoop.main.perform(inModes: [.default]) {
+                FileOperations.playTrashSound()
+                NSWorkspace.shared.recycle(urls) { _, _ in
+                    DispatchQueue.main.async {
+                        NotificationCenter.default.post(name: .filesDidChangeOnDisk, object: nil)
+                    }
+                }
             }
             return true
         }
         let isCopy = FileOperations.shouldCopy(for: info, destination: dest)
-        FileOperations.transfer(urls: urls, to: dest, isCopy: isCopy)
-        FileOperations.playFileAddedSound()
-        NotificationCenter.default.post(name: .filesDidChangeOnDisk, object: nil)
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.08) {
+            FileOperations.transfer(urls: urls, to: dest, isCopy: isCopy)
+            DispatchQueue.main.async {
+                FileOperations.playFileAddedSound()
+                NotificationCenter.default.post(name: .filesDidChangeOnDisk, object: nil)
+            }
+        }
         return true
     }
 }

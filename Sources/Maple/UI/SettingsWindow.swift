@@ -767,12 +767,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTableViewDat
 
         let section = makeCardSection(title: "操作与交互习惯".localized, subtitle: "定制符合您日常工作流的文件管理习惯。".localized)
 
-        let soundCheck = NSButton(checkboxWithTitle: "移到废纸篓时播放碎纸音效（与系统访达一致）".localized, target: nil, action: nil)
+        let soundCheck = NSButton(checkboxWithTitle: "移到废纸篓时播放碎纸音效".localized, target: nil, action: nil)
         soundCheck.state = .on
         soundCheck.isEnabled = false
         section.contentStack.addArrangedSubview(soundCheck)
 
-        let undoCheck = NSButton(checkboxWithTitle: "支持 Windows 习惯的 Ctrl+Z / Ctrl+Shift+Z 文本撤销与重做".localized, target: nil, action: nil)
+        let undoCheck = NSButton(checkboxWithTitle: "支持 Ctrl+Z / Ctrl+Shift+Z 文本撤销与重做".localized, target: nil, action: nil)
         undoCheck.state = .on
         undoCheck.isEnabled = false
         section.contentStack.addArrangedSubview(undoCheck)
@@ -821,7 +821,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTableViewDat
         let groups: [(title: String, subtitle: String, items: [(key: String, desc: String)])] = [
             (
                 "文件与编辑".localized,
-                "对齐访达文件管理与撤销习惯，兼顾 Windows 常用键位。".localized,
+                "常用文件管理与撤销重做快捷键。".localized,
                 [
                     ("⇧⌘N", "新建文件夹".localized),
                     ("⌘D", "制作所选项目副本".localized),
@@ -860,7 +860,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTableViewDat
                     ("⌥⌘S", "显示 / 隐藏左侧边栏".localized),
                     ("⌘J", "查看显示选项".localized),
                     ("⌥⌘1 / 2 / 3 / 4", "切换 单窗 / 双栏 / 上下 / 四宫格 布局".localized),
-                    ("⌘N / ⌘W / ⌘Q", "新建窗口 / 关闭窗口 / 退出 Maple".localized)
+                    ("⌘T / ⇧⌘T", "新建标签页 / 恢复关闭的标签页".localized),
+                    ("⌃Tab / ⇧⌘[ ]", "切换窗格内标签页".localized),
+                    ("⌘N / ⌘W / ⌘Q", "新建窗口 / 关闭标签页或窗口 / 退出 Maple".localized)
                 ]
             )
         ]

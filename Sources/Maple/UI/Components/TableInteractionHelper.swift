@@ -62,31 +62,58 @@ final class TableDropFallbackHelper {
         return false
     }
 
+    private var handledByFallback = false
+
     func performDragOperation(_ sender: any NSDraggingInfo, superResult: () -> Bool) -> Bool {
         if !isUsingFallback {
             if superResult() {
+                handledByFallback = false
                 return true
             }
         }
         isUsingFallback = false
+        handledByFallback = true
         return onPerformDrop?(sender) ?? false
+    }
+
+    func concludeDragOperation(superConclude: () -> Void) {
+        let wasFallback = handledByFallback
+        handledByFallback = false
+        isUsingFallback = false
+        if !wasFallback {
+            superConclude()
+        }
     }
 }
 
-/// 列表与分栏视图共用的「空白处按住上拉/下拉无框多选」控制器：
-/// - 从空白处按下并向上/向下拖动时，实时选中纵向区间内经过的所有可选行（自动跳过分组标题行）；
+/// 列表与分栏视图共用的「空白处 / 未选中行按住上拉/下拉无框多选」控制器：
+/// - 从空白处或未选中行按下并向上/向下拖动时，实时选中纵向区间内经过的所有可选行（自动跳过分组标题行）；
+/// - 若按下未选中行后直接松手（未拖动），则视为普通单击选中该行；
 /// - 不绘制任何虚线/实线选框，支持 ⌘ 反选、⇧ 追加以及边缘自动滚动。
 enum BlankAreaMarqueeSelector {
 
     static func track(in table: NSTableView,
                       startEvent: NSEvent,
+                      clickedRow: Int? = nil,
                       isRowSelectable: (Int) -> Bool = { _ in true }) {
         let modifiers = startEvent.modifierFlags
         let isCmd = modifiers.contains(.command)
         let isShift = modifiers.contains(.shift)
         let initialSelection = table.selectedRowIndexes
 
-        if !isCmd && !isShift && !initialSelection.isEmpty {
+        if let r = clickedRow, r >= 0, r < table.numberOfRows, isRowSelectable(r) {
+            if isCmd {
+                var next = initialSelection
+                if next.contains(r) { next.remove(r) } else { next.insert(r) }
+                table.selectRowIndexes(next, byExtendingSelection: false)
+            } else if isShift {
+                var next = initialSelection
+                next.insert(r)
+                table.selectRowIndexes(next, byExtendingSelection: false)
+            } else {
+                table.selectRowIndexes(IndexSet(integer: r), byExtendingSelection: false)
+            }
+        } else if !isCmd && !isShift && !initialSelection.isEmpty {
             table.deselectAll(nil)
         }
 
@@ -112,7 +139,7 @@ enum BlankAreaMarqueeSelector {
 
             table.autoscroll(with: event)
             let curPoint = table.convert(event.locationInWindow, from: nil)
-            if !didMove && abs(curPoint.y - startY) < 3.0 {
+            if !didMove && hypot(curPoint.x - startPoint.x, curPoint.y - startY) < 3.0 {
                 return
             }
             didMove = true
@@ -128,6 +155,9 @@ enum BlankAreaMarqueeSelector {
                         touched.insert(r)
                     }
                 }
+            }
+            if let r = clickedRow, r >= 0, r < table.numberOfRows, isRowSelectable(r) {
+                touched.insert(r)
             }
 
             let targetSelection: IndexSet

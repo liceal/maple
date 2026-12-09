@@ -226,6 +226,13 @@ final class PaneView: NSView, NSMenuDelegate {
     private var statusBarHeightConstraint: NSLayoutConstraint?
     private let headerSeparator = Theme.backgroundView(Theme.hairline)
 
+    private let tabBar = PaneTabBar()
+    private var tabBarHeightConstraint: NSLayoutConstraint?
+    private var tabs: [PaneTabItem] = []
+    private var activeTabIndex: Int = 0
+    private var closedTabHistory: [PaneTabItem] = []
+    var tabCount: Int { tabs.count }
+
     private let header = Theme.backgroundView(Theme.paneBackground)
     private let headerTint = Theme.backgroundView(.clear)
     private let focusRing = FocusRingOverlay()
@@ -291,9 +298,11 @@ final class PaneView: NSView, NSMenuDelegate {
     init(startURL: URL) {
         self.currentURL = startURL
         self.displayedLocation = startURL.standardizedFileURL
+        self.tabs = [PaneTabItem(url: startURL)]
         super.init(frame: .zero)
         wantsLayer = true
-        registerForDraggedTypes(FileOperations.supportedDragTypes)
+        // [排查验证] 仅由具体内容子视图注册拖拽目标，避免父子三层重复 registerForDraggedTypes 干扰 CoreDrag 状态机
+        buildTabBar()
         buildHeader()
         buildContent()
         buildStatusBar()
@@ -305,6 +314,7 @@ final class PaneView: NSView, NSMenuDelegate {
         // 三个视图会全部叠在一起（最后加入的分栏视图盖住列表）。
         applyViewMode()
         reload()
+        syncActiveTabState()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -317,6 +327,29 @@ final class PaneView: NSView, NSMenuDelegate {
     }
 
     // MARK: - 构建界面
+
+    private func buildTabBar() {
+        tabBar.translatesAutoresizingMaskIntoConstraints = false
+        tabBar.isHidden = true
+        addSubview(tabBar)
+
+        tabBar.onActivate = { [weak self] in self?.activate() }
+        tabBar.onSelectTab = { [weak self] id in self?.selectTab(id: id) }
+        tabBar.onCloseTab = { [weak self] id in self?.closeTab(id: id) }
+        tabBar.onNewTab = { [weak self] in self?.openNewTab() }
+        tabBar.onDuplicateTab = { [weak self] id in self?.duplicateTab(id: id) }
+        tabBar.onTogglePinTab = { [weak self] id in self?.togglePinTab(id: id) }
+        tabBar.onCloseOtherTabs = { [weak self] id in self?.closeOtherTabs(keeping: id) }
+        tabBar.onCloseTabsToRight = { [weak self] id in self?.closeTabsToRight(of: id) }
+        tabBar.onDropFilesOnTab = { [weak self] urls, id, isCopy in
+            guard let self, let tab = self.tabs.first(where: { $0.id == id }) else { return }
+            self.handleDroppedFiles(urls, destinationDirectory: tab.url, isCopy: isCopy)
+        }
+
+        let h = tabBar.heightAnchor.constraint(equalToConstant: 0)
+        h.isActive = true
+        tabBarHeightConstraint = h
+    }
 
     private func buildHeader() {
         addSubview(header)
@@ -578,7 +611,11 @@ final class PaneView: NSView, NSMenuDelegate {
         statusBar.addSubview(topLine)
 
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: topAnchor),
+            tabBar.topAnchor.constraint(equalTo: topAnchor),
+            tabBar.leadingAnchor.constraint(equalTo: leadingAnchor),
+            tabBar.trailingAnchor.constraint(equalTo: trailingAnchor),
+
+            header.topAnchor.constraint(equalTo: tabBar.bottomAnchor),
             header.leadingAnchor.constraint(equalTo: leadingAnchor),
             header.trailingAnchor.constraint(equalTo: trailingAnchor),
 
@@ -738,7 +775,7 @@ final class PaneView: NSView, NSMenuDelegate {
         }
 
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            guard let self, !self.isInlineEditing else { return }
+            guard let self, !self.isInlineEditing, NSEvent.pressedMouseButtons == 0 else { return }
             self.reload()
         }
     }
@@ -847,7 +884,7 @@ final class PaneView: NSView, NSMenuDelegate {
         directoryWatcher?.stop()
         directoryWatcher = DirectoryWatcher(url: currentURL) { [weak self] in
             guard let self else { return }
-            guard !self.isInlineEditing else { return }
+            guard !self.isInlineEditing, NSEvent.pressedMouseButtons == 0 else { return }
             self.reload()
         }
     }
@@ -888,6 +925,7 @@ final class PaneView: NSView, NSMenuDelegate {
     /// 顶栏面包屑跟随当前视图的「显示位置」：分栏模式下是选中的文件夹/文件，
     /// 列表与图标模式下就是窗格所在目录。
     private func refreshPathBar() {
+        defer { syncActiveTabState() }
         if isSharedView {
             pathBar.setBadge(title: "共享".localized, color: SidebarCategory.icloud.iconTintColor)
             return
@@ -1139,26 +1177,104 @@ final class PaneView: NSView, NSMenuDelegate {
     }
 
     private func handleDroppedFiles(_ urls: [URL], destinationDirectory: URL, isCopy: Bool) {
-        // 必须异步延后到 performDragOperation 返回之后再执行拷贝、发通知与 reloadData：
-        // 若在 CoreDrag 拖拽回调尚未结束前同步重建/移除视图，会导致 macOS WindowServer 的拖拽会话卡死，
-        // 表现为首次拖入成功后，后续任何拖入都不再触发 draggingEntered（无绿色 + 号）。
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
+        // 等待 CoreDrag 完成 concludeDragOperation 与 draggingEnded 后，在后台线程执行磁盘拷贝/移动，完成后回到主线程刷新界面。
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.08) { [weak self] in
             let pairs = FileOperations.transferWithMapping(urls: urls, to: destinationDirectory, isCopy: isCopy)
             let created = pairs.map(\.destination)
-            if !pairs.isEmpty {
-                if isCopy {
-                    self.recordUndoAction(.copy(pairs: pairs.map { (source: $0.source, created: $0.destination) }))
-                } else {
-                    self.recordUndoAction(.move(pairs: pairs.map { (from: $0.source, to: $0.destination) }))
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if !pairs.isEmpty {
+                    if isCopy {
+                        self.recordUndoAction(.copy(pairs: pairs.map { (source: $0.source, created: $0.destination) }))
+                    } else {
+                        self.recordUndoAction(.move(pairs: pairs.map { (from: $0.source, to: $0.destination) }))
+                    }
+                    FileOperations.playFileAddedSound()
                 }
-                FileOperations.playFileAddedSound()
+                NotificationCenter.default.post(name: .filesDidChangeOnDisk, object: nil)
+                if !created.isEmpty {
+                    DispatchQueue.main.async { [weak self] in
+                        self?.select(urls: Set(created))
+                    }
+                }
             }
-            NotificationCenter.default.post(name: .filesDidChangeOnDisk, object: nil)
+        }
+    }
+
+    // MARK: - 窗口级统一拖拽分发接口
+
+    private func resolveDropURL(atWindowPoint windowPoint: NSPoint, showHighlight: Bool) -> URL? {
+        guard !isTagView && !isSharedView && !isCleared else {
+            handleWindowDragExited()
+            return nil
+        }
+
+        // 1. 若悬停在窗格标签栏上，优先落盘到对应标签页目录（并支持悬停 0.45s 自动切换标签）
+        if !tabBar.isHidden {
+            let ptInTabBar = tabBar.convert(windowPoint, from: nil)
+            if tabBar.bounds.contains(ptInTabBar) {
+                clearContentDropHighlight()
+                if let tab = tabBar.resolveDropTab(atWindowPoint: windowPoint) {
+                    return tab.url
+                }
+                return nil
+            }
+        }
+        tabBar.clearExternalDropHighlight()
+
+        // 2. 分发给当前可见的文件视图定位子文件夹或当前目录
+        switch viewMode {
+        case .list:
+            return listView.resolveDropDestination(atWindowPoint: windowPoint, showHighlight: showHighlight)
+        case .icons:
+            return iconView.resolveDropDestination(atWindowPoint: windowPoint, showHighlight: showHighlight)
+        case .columns:
+            return columnView.resolveDropDestination(atWindowPoint: windowPoint, showHighlight: showHighlight)
+        case .gallery:
+            return galleryView.resolveDropDestination(atWindowPoint: windowPoint, showHighlight: showHighlight)
+        }
+    }
+
+    private func clearContentDropHighlight() {
+        listView.clearExternalDropHighlight()
+        iconView.clearExternalDropHighlight()
+        columnView.clearExternalDropHighlight()
+        galleryView.clearExternalDropHighlight()
+    }
+
+    func handleWindowDragUpdated(_ sender: any NSDraggingInfo, windowPoint: NSPoint) -> NSDragOperation {
+        guard FileOperations.canAcceptDrop(from: sender),
+              let destURL = resolveDropURL(atWindowPoint: windowPoint, showHighlight: true) else {
+            handleWindowDragExited()
+            return []
+        }
+        let op = FileOperations.dragOperation(for: sender, destination: destURL)
+        if op.isEmpty {
+            handleWindowDragExited()
+        }
+        return op
+    }
+
+    func handleWindowDragExited() {
+        tabBar.clearExternalDropHighlight()
+        clearContentDropHighlight()
+    }
+
+    func handleWindowPerformDrop(_ sender: any NSDraggingInfo, windowPoint: NSPoint) -> Bool {
+        let destURL = resolveDropURL(atWindowPoint: windowPoint, showHighlight: false)
+        handleWindowDragExited()
+        guard let destURL else { return false }
+
+        let urls = FileOperations.readURLs(from: sender)
+        if !urls.isEmpty {
+            let isCopy = FileOperations.shouldCopy(for: sender, destination: destURL)
+            handleDroppedFiles(urls, destinationDirectory: destURL, isCopy: isCopy)
+            return true
+        }
+        return FileOperations.receiveFilePromises(from: sender, into: destURL) { [weak self] received in
+            guard let self, !received.isEmpty else { return }
             self.reload()
-            if !created.isEmpty {
-                self.select(urls: Set(created))
-            }
+            self.select(urls: Set(received))
         }
     }
 
@@ -1363,10 +1479,217 @@ final class PaneView: NSView, NSMenuDelegate {
 
     func open(_ item: FileItem) {
         if item.isNavigable {
-            navigate(to: item.url)
+            if NSEvent.modifierFlags.contains(.command) {
+                openNewTab(url: item.url, select: true)
+            } else {
+                navigate(to: item.url)
+            }
         } else {
             NSWorkspace.shared.open(item.url)
         }
+    }
+
+    // MARK: - 窗格内多标签页（方案 B：每窗格独立标签）
+
+    private func snapshotCurrentStateIntoActiveTab() {
+        guard tabs.indices.contains(activeTabIndex) else { return }
+        let baseURL = (viewMode == .columns && !isTagView && !isSharedView)
+            ? columnView.displayURL.standardizedFileURL
+            : currentURL.standardizedFileURL
+        tabs[activeTabIndex].url = baseURL
+        tabs[activeTabIndex].title = PaneTabItem.displayTitle(
+            for: baseURL,
+            tagName: tagName,
+            isAllTagsMode: isAllTagsMode,
+            isSharedView: isSharedView
+        )
+        tabs[activeTabIndex].backStack = backStack
+        tabs[activeTabIndex].forwardStack = forwardStack
+        tabs[activeTabIndex].displayedLocation = displayedLocation
+        tabs[activeTabIndex].tagName = tagName
+        tabs[activeTabIndex].isAllTagsMode = isAllTagsMode
+        tabs[activeTabIndex].isSharedView = isSharedView
+    }
+
+    private func syncActiveTabState() {
+        snapshotCurrentStateIntoActiveTab()
+        refreshTabBarUI()
+    }
+
+    private func refreshTabBarUI() {
+        let shouldShow = tabs.count > 1
+        tabBar.isHidden = !shouldShow
+        tabBarHeightConstraint?.constant = shouldShow ? PaneTabBar.barHeight : 0
+        let activeID = tabs.indices.contains(activeTabIndex) ? tabs[activeTabIndex].id : nil
+        tabBar.update(tabs: tabs, activeID: activeID)
+    }
+
+    private func applyTabState(_ tab: PaneTabItem) {
+        backStack = tab.backStack
+        forwardStack = tab.forwardStack
+        displayedLocation = tab.displayedLocation
+
+        if tab.isSharedView {
+            showShared()
+        } else if tab.isAllTagsMode {
+            showAllTags(selecting: tab.tagName)
+        } else if let tag = tab.tagName {
+            showTag(tag)
+        } else {
+            leaveTagMode()
+            suppressHistory = true
+            currentURL = tab.url
+            reload()
+            suppressHistory = false
+            delegate?.pane(self, didNavigateTo: currentURL)
+        }
+        refreshTabBarUI()
+    }
+
+    func openNewTab(url: URL? = nil, select: Bool = true) {
+        snapshotCurrentStateIntoActiveTab()
+        let targetURL = (url ?? activeDirectoryURL).standardizedFileURL
+        let newTab = PaneTabItem(url: targetURL)
+        let insertIndex = min(activeTabIndex + 1, tabs.count)
+        tabs.insert(newTab, at: insertIndex)
+        if select {
+            activeTabIndex = insertIndex
+            applyTabState(newTab)
+        } else {
+            refreshTabBarUI()
+        }
+        activate()
+    }
+
+    func duplicateTab(id: UUID) {
+        guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
+        if idx == activeTabIndex { snapshotCurrentStateIntoActiveTab() }
+        let src = tabs[idx]
+        let copy = PaneTabItem(
+            url: src.url,
+            title: src.title,
+            backStack: src.backStack,
+            forwardStack: src.forwardStack,
+            displayedLocation: src.displayedLocation,
+            tagName: src.tagName,
+            isAllTagsMode: src.isAllTagsMode,
+            isSharedView: src.isSharedView,
+            isPinned: false
+        )
+        let insertIndex = idx + 1
+        tabs.insert(copy, at: insertIndex)
+        activeTabIndex = insertIndex
+        applyTabState(copy)
+        activate()
+    }
+
+    func selectTab(id: UUID) {
+        guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
+        selectTab(at: idx)
+    }
+
+    func selectTab(at index: Int) {
+        guard tabs.indices.contains(index), index != activeTabIndex else {
+            activate()
+            return
+        }
+        snapshotCurrentStateIntoActiveTab()
+        activeTabIndex = index
+        applyTabState(tabs[index])
+        activate()
+    }
+
+    func selectNextTab() {
+        guard tabs.count > 1 else { return }
+        let next = (activeTabIndex + 1) % tabs.count
+        selectTab(at: next)
+    }
+
+    func selectPreviousTab() {
+        guard tabs.count > 1 else { return }
+        let prev = (activeTabIndex - 1 + tabs.count) % tabs.count
+        selectTab(at: prev)
+    }
+
+    /// 关闭当前标签页。若仅剩最后一个标签则返回 false，由调用方决定是否关闭窗口。
+    @discardableResult
+    func closeCurrentTab() -> Bool {
+        guard tabs.count > 1, tabs.indices.contains(activeTabIndex) else { return false }
+        let id = tabs[activeTabIndex].id
+        closeTab(id: id)
+        return true
+    }
+
+    func closeTab(id: UUID) {
+        guard tabs.count > 1, let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
+        if idx == activeTabIndex { snapshotCurrentStateIntoActiveTab() }
+        let removed = tabs.remove(at: idx)
+        closedTabHistory.append(removed)
+        if closedTabHistory.count > 20 { closedTabHistory.removeFirst() }
+
+        if idx < activeTabIndex {
+            activeTabIndex -= 1
+            refreshTabBarUI()
+        } else if idx == activeTabIndex {
+            activeTabIndex = min(idx, tabs.count - 1)
+            applyTabState(tabs[activeTabIndex])
+        } else {
+            refreshTabBarUI()
+        }
+    }
+
+    func closeOtherTabs(keeping id: UUID) {
+        guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
+        snapshotCurrentStateIntoActiveTab()
+        let keep = tabs[idx]
+        let removed = tabs.enumerated().filter { $0.offset != idx && !$0.element.isPinned }.map(\.element)
+        closedTabHistory.append(contentsOf: removed)
+        if closedTabHistory.count > 20 { closedTabHistory.removeFirst(closedTabHistory.count - 20) }
+
+        tabs = tabs.filter { $0.id == id || $0.isPinned }
+        activeTabIndex = tabs.firstIndex(where: { $0.id == keep.id }) ?? 0
+        applyTabState(tabs[activeTabIndex])
+    }
+
+    func closeTabsToRight(of id: UUID) {
+        guard let idx = tabs.firstIndex(where: { $0.id == id }), idx + 1 < tabs.count else { return }
+        snapshotCurrentStateIntoActiveTab()
+        let activeID = tabs[activeTabIndex].id
+        let toRemove = tabs[(idx + 1)...].filter { !$0.isPinned }
+        closedTabHistory.append(contentsOf: toRemove)
+        if closedTabHistory.count > 20 { closedTabHistory.removeFirst(closedTabHistory.count - 20) }
+
+        tabs = Array(tabs[...idx]) + tabs[(idx + 1)...].filter(\.isPinned)
+        if let newActiveIdx = tabs.firstIndex(where: { $0.id == activeID }) {
+            activeTabIndex = newActiveIdx
+            refreshTabBarUI()
+        } else {
+            activeTabIndex = min(idx, tabs.count - 1)
+            applyTabState(tabs[activeTabIndex])
+        }
+    }
+
+    func togglePinTab(id: UUID) {
+        guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
+        snapshotCurrentStateIntoActiveTab()
+        let activeID = tabs[activeTabIndex].id
+        tabs[idx].isPinned.toggle()
+        // 固定标签保持在最左侧
+        let pinned = tabs.filter(\.isPinned)
+        let regular = tabs.filter { !$0.isPinned }
+        tabs = pinned + regular
+        activeTabIndex = tabs.firstIndex(where: { $0.id == activeID }) ?? 0
+        refreshTabBarUI()
+    }
+
+    func reopenClosedTab() {
+        guard let restored = closedTabHistory.popLast() else { return }
+        snapshotCurrentStateIntoActiveTab()
+        let insertIndex = min(activeTabIndex + 1, tabs.count)
+        tabs.insert(restored, at: insertIndex)
+        activeTabIndex = insertIndex
+        applyTabState(restored)
+        activate()
     }
 
     func openSelection() {
@@ -1714,7 +2037,9 @@ final class PaneView: NSView, NSMenuDelegate {
             case "f":
                 return false
             case "w":
-                window?.performClose(nil)
+                if !closeCurrentTab() {
+                    window?.performClose(nil)
+                }
                 return true
             case "[":
                 goBack()
@@ -1745,9 +2070,6 @@ final class PaneView: NSView, NSMenuDelegate {
             return true
         case 49:  // Space
             delegate?.paneDidRequestQuickLook(self)
-            return true
-        case 51, 117:  // Delete
-            trashSelected()
             return true
         default:
             return false
@@ -2380,7 +2702,8 @@ final class PaneView: NSView, NSMenuDelegate {
     }
 
     var hasPasteableFiles: Bool {
-        !isTagView && !pasteboardFileURLs().isEmpty
+        guard !isTagView && !isSharedView && !isCleared else { return false }
+        return !pasteboardFileURLs().isEmpty || FileOperations.hasPasteboardImage()
     }
 
     @objc func cutSelection() {
@@ -2406,15 +2729,33 @@ final class PaneView: NSView, NSMenuDelegate {
     }
 
     @objc func paste(_ sender: Any? = nil) {
-        guard tagName == nil else { NSSound.beep(); return }
+        guard !isTagView && !isSharedView && !isCleared else { NSSound.beep(); return }
         let urls = pasteboardFileURLs()
-        guard !urls.isEmpty else { return }
+        let targetDir = activeDirectoryURL
 
+        // 1. 剪贴板无文件 URL 时，检查是否包含图片并自动保存为图片文件
+        if urls.isEmpty {
+            guard let imagePayload = FileOperations.readPasteboardImageData() else { return }
+            let fileName = FileOperations.defaultPastedImageName(ext: imagePayload.ext)
+            let destination = uniqueDestination(for: fileName, in: targetDir)
+            do {
+                try imagePayload.data.write(to: destination, options: .atomic)
+                recordUndoAction(.createFile(url: destination.standardizedFileURL))
+                NotificationCenter.default.post(name: .filesDidChangeOnDisk, object: nil)
+                reload()
+                FileOperations.playFileAddedSound()
+                select(urls: [destination.standardizedFileURL])
+            } catch {
+                presentError(error, title: "粘贴失败".localized)
+            }
+            return
+        }
+
+        // 2. 剪贴板包含文件 URL：按原逻辑执行拷贝/移动粘贴
         let isCut = NSPasteboard.general.string(forType: Self.cutPasteboardType) == "cut"
 
         var createdURLs: [URL] = []
         var transferredPairs: [(source: URL, destination: URL)] = []
-        let targetDir = activeDirectoryURL
         for source in urls {
             let destination = uniqueDestination(for: source.lastPathComponent, in: targetDir)
             do {
@@ -2742,6 +3083,7 @@ final class PaneView: NSView, NSMenuDelegate {
             add(menu, "打开", #selector(contextOpen))
             let isFolder = targetItems.count == 1 && targetItems[0].isNavigable
             if isFolder {
+                add(menu, "在新标签页中打开", #selector(contextOpenInNewTab))
                 add(menu, "在新窗格中打开", #selector(contextOpenInOtherPane))
             }
             if targetItems.count == 1 {
@@ -2990,6 +3332,11 @@ final class PaneView: NSView, NSMenuDelegate {
             open(item)
             break
         }
+    }
+
+    @objc private func contextOpenInNewTab() {
+        guard let item = effectiveContextItems.first, item.isNavigable else { return }
+        openNewTab(url: item.url, select: true)
     }
 
     @objc private func contextOpenInOtherPane() {

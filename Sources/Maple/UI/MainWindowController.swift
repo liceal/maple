@@ -6,9 +6,83 @@ import Quartz
 /// 主窗口：点窗口内任意位置（文件行、空白处、状态栏、工具条都算）都让窗口获得焦点。
 /// 系统默认只有「可接受首次点击」的控件才会顺带切换 key window，点空白处常常只激活
 /// App 而不切窗口，所以这里在派发事件前先自己抢焦点。
-final class MainWindow: NSWindow {
+final class MainWindow: NSWindow, NSDraggingDestination {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    private weak var activeDragPane: PaneView?
+
+    private func pane(atWindowPoint windowPoint: NSPoint) -> PaneView? {
+        guard let controller = windowController as? MainWindowController else { return nil }
+        for pane in controller.workspace.panes where !pane.isHidden {
+            let pt = pane.convert(windowPoint, from: nil)
+            if pane.bounds.contains(pt) {
+                return pane
+            }
+        }
+        return nil
+    }
+
+    private func clearActiveDragPane() {
+        activeDragPane?.handleWindowDragExited()
+        activeDragPane = nil
+    }
+
+    private func handleDragUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        let loc = sender.draggingLocation
+        guard let targetPane = pane(atWindowPoint: loc) else {
+            clearActiveDragPane()
+            return []
+        }
+        if activeDragPane !== targetPane {
+            activeDragPane?.handleWindowDragExited()
+            activeDragPane = targetPane
+        }
+        return targetPane.handleWindowDragUpdated(sender, windowPoint: loc)
+    }
+
+    private func scheduleRefreshDragRegistration() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.unregisterDraggedTypes()
+            self.registerForDraggedTypes(FileOperations.supportedDragTypes)
+        }
+    }
+
+    func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        handleDragUpdated(sender)
+    }
+
+    func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        handleDragUpdated(sender)
+    }
+
+    func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        clearActiveDragPane()
+    }
+
+    func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        pane(atWindowPoint: sender.draggingLocation) != nil && FileOperations.canAcceptDrop(from: sender)
+    }
+
+    func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let loc = sender.draggingLocation
+        guard let targetPane = pane(atWindowPoint: loc) else {
+            clearActiveDragPane()
+            return false
+        }
+        activeDragPane = nil
+        return targetPane.handleWindowPerformDrop(sender, windowPoint: loc)
+    }
+
+    func concludeDragOperation(_ sender: (any NSDraggingInfo)?) {
+        clearActiveDragPane()
+    }
+
+    func draggingEnded(_ sender: any NSDraggingInfo) {
+        clearActiveDragPane()
+        scheduleRefreshDragRegistration()
+    }
 
     override func sendEvent(_ event: NSEvent) {
         switch event.type {
@@ -316,6 +390,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, QLPrevie
         win.minSize = NSSize(width: 760, height: 480)
         win.isReleasedWhenClosed = false
         win.isRestorable = false
+        win.registerForDraggedTypes(FileOperations.supportedDragTypes)
 
         let sb = SidebarView()
         let ws = WorkspaceArea()

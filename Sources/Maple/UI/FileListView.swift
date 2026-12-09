@@ -334,10 +334,8 @@ final class FileListView: NSView {
         outline.onTriggerRename = { [weak self] row in self?.startRename(at: row) }
         outline.setAccessibilityLabel("文件列表")
         outline.draggingDestinationFeedbackStyle = .none
-        outline.registerForDraggedTypes(FileOperations.supportedDragTypes)
         outline.setDraggingSourceOperationMask(.every, forLocal: true)
         outline.setDraggingSourceOperationMask(.every, forLocal: false)
-        registerForDraggedTypes(FileOperations.supportedDragTypes)
         outline.onDropHighlightClear = { [weak self] in
             self?.clearDropHighlight()
         }
@@ -1348,6 +1346,30 @@ extension FileListView: NSOutlineViewDataSource, NSOutlineViewDelegate {
         }
     }
 
+    /// 供窗口级统一拖拽分发调用：根据窗口坐标定位落盘目标目录（子文件夹行优先，否则当前目录），并更新对应高亮。
+    func resolveDropDestination(atWindowPoint windowPoint: NSPoint, showHighlight: Bool) -> URL? {
+        let localInOutline = outline.convert(windowPoint, from: nil)
+        let row = outline.row(at: localInOutline)
+        if row >= 0, let fileNode = outline.item(atRow: row) as? FileNode, fileNode.item.isDirectory {
+            if showHighlight {
+                updateDropHighlight(targetRow: row, active: true)
+            }
+            return fileNode.item.url
+        }
+        guard let current = currentFolderURL else {
+            clearDropHighlight()
+            return nil
+        }
+        if showHighlight {
+            updateDropHighlight(targetRow: nil, active: true)
+        }
+        return current
+    }
+
+    func clearExternalDropHighlight() {
+        clearDropHighlight()
+    }
+
     func outlineView(_ outlineView: NSOutlineView, validateDrop info: any NSDraggingInfo, proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation {
         guard FileOperations.canAcceptDrop(from: info) else {
             clearDropHighlight()
@@ -1578,6 +1600,13 @@ final class KeyTableView: NSTableView {
             return
         }
 
+        // 未选中行按下拖拽 → 批量无框多选；已选中行按下拖拽 → 拖拽文件本身（Shift 连选仍交由系统原生处理）
+        let isAlreadySelected = selectedRowIndexes.contains(row)
+        if !isAlreadySelected && !event.modifierFlags.contains(.shift) {
+            BlankAreaMarqueeSelector.track(in: self, startEvent: event, clickedRow: row)
+            return
+        }
+
         // 判断该项在点击前是否已被单独选中，并且点击在文件名文本区域（若本次点击刚退出了重命名，则不重新触发重命名）
         let wasAlreadySingleSelected = (selectedRowIndexes.count == 1 && selectedRowIndexes.contains(row))
         let hitName = isPointInName?(row, point) ?? false
@@ -1612,32 +1641,14 @@ final class KeyTableView: NSTableView {
         super.mouseUp(with: event)
     }
 
-    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        dropFallback.draggingEntered(sender, superOp: super.draggingEntered(sender))
-    }
-
-    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        dropFallback.draggingUpdated(sender, superOp: super.draggingUpdated(sender))
-    }
-
     override func draggingExited(_ sender: (any NSDraggingInfo)?) {
-        dropFallback.draggingExited()
         onDropHighlightClear?()
         super.draggingExited(sender)
     }
 
     override func draggingEnded(_ sender: any NSDraggingInfo) {
-        dropFallback.draggingExited()
         onDropHighlightClear?()
         super.draggingEnded(sender)
-    }
-
-    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        dropFallback.prepareForDragOperation(sender) { super.prepareForDragOperation(sender) }
-    }
-
-    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        dropFallback.performDragOperation(sender) { super.performDragOperation(sender) }
     }
 }
 
@@ -1832,6 +1843,16 @@ final class KeyOutlineView: NSOutlineView {
             return
         }
 
+        // 未选中行按下拖拽 → 批量无框多选；已选中行按下拖拽 → 拖拽文件本身（Shift 连选仍交由系统原生处理）
+        let isAlreadySelected = selectedRowIndexes.contains(row)
+        if !isAlreadySelected && !event.modifierFlags.contains(.shift) {
+            BlankAreaMarqueeSelector.track(in: self, startEvent: event, clickedRow: row) { [weak self] r in
+                guard let self else { return false }
+                return !(self.item(atRow: r) is FileListView.GroupNode)
+            }
+            return
+        }
+
         // 判断该项在点击前是否已被单独选中，并且点击在文件名文本区域（若本次点击刚退出了重命名，则不重新触发重命名）
         let wasAlreadySingleSelected = (selectedRowIndexes.count == 1 && selectedRowIndexes.contains(row))
         let hitName = isPointInName?(row, point) ?? false
@@ -1866,32 +1887,14 @@ final class KeyOutlineView: NSOutlineView {
         super.mouseUp(with: event)
     }
 
-    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        dropFallback.draggingEntered(sender, superOp: super.draggingEntered(sender))
-    }
-
-    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        dropFallback.draggingUpdated(sender, superOp: super.draggingUpdated(sender))
-    }
-
     override func draggingExited(_ sender: (any NSDraggingInfo)?) {
-        dropFallback.draggingExited()
         onDropHighlightClear?()
         super.draggingExited(sender)
     }
 
     override func draggingEnded(_ sender: any NSDraggingInfo) {
-        dropFallback.draggingExited()
         onDropHighlightClear?()
         super.draggingEnded(sender)
-    }
-
-    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        dropFallback.prepareForDragOperation(sender) { super.prepareForDragOperation(sender) }
-    }
-
-    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        dropFallback.performDragOperation(sender) { super.performDragOperation(sender) }
     }
 }
 

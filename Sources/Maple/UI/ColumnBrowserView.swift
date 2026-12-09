@@ -102,7 +102,6 @@ final class ColumnBrowserView: NSView {
         scroll.backgroundColor = .controlBackgroundColor
         scroll.scrollerStyle = .overlay
         board.owner = self
-        board.registerForDraggedTypes(FileOperations.supportedDragTypes)
         scroll.documentView = board
         addSubview(scroll)
 
@@ -112,6 +111,29 @@ final class ColumnBrowserView: NSView {
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor)
         ])
+    }
+
+    /// 供窗口级统一拖拽分发调用：根据窗口坐标定位对应分栏及子文件夹行，并更新高亮。
+    func resolveDropDestination(atWindowPoint windowPoint: NSPoint, showHighlight: Bool) -> URL? {
+        for col in columns {
+            let ptInCol = col.convert(windowPoint, from: nil)
+            if col.bounds.contains(ptInCol) {
+                for other in columns where other !== col {
+                    other.clearExternalDropHighlight()
+                }
+                return col.resolveDropDestination(atWindowPoint: windowPoint, showHighlight: showHighlight)
+            }
+        }
+        for col in columns {
+            col.clearExternalDropHighlight()
+        }
+        return activeColumnURL
+    }
+
+    func clearExternalDropHighlight() {
+        for col in columns {
+            col.clearExternalDropHighlight()
+        }
     }
 
     override func layout() {
@@ -983,10 +1005,8 @@ final class BrowserColumn: NSView, NSTableViewDataSource, NSTableViewDelegate {
             return false
         }
         table.draggingDestinationFeedbackStyle = .none
-        table.registerForDraggedTypes(FileOperations.supportedDragTypes)
         table.setDraggingSourceOperationMask(.every, forLocal: true)
         table.setDraggingSourceOperationMask(.every, forLocal: false)
-        registerForDraggedTypes(FileOperations.supportedDragTypes)
         table.onDropHighlightClear = { [weak self] in
             self?.clearDropHighlight()
         }
@@ -1381,6 +1401,25 @@ final class BrowserColumn: NSView, NSTableViewDataSource, NSTableViewDelegate {
             }
             dropHighlightView.isHidden = false
         }
+    }
+
+    func resolveDropDestination(atWindowPoint windowPoint: NSPoint, showHighlight: Bool) -> URL? {
+        let localInTable = table.convert(windowPoint, from: nil)
+        let row = table.row(at: localInTable)
+        if row >= 0, let target = fileItem(at: row), target.isDirectory {
+            if showHighlight {
+                updateDropHighlight(targetRow: row, active: true)
+            }
+            return target.url
+        }
+        if showHighlight {
+            updateDropHighlight(targetRow: nil, active: true)
+        }
+        return url
+    }
+
+    func clearExternalDropHighlight() {
+        clearDropHighlight()
     }
 
     func tableView(_ tableView: NSTableView, validateDrop info: any NSDraggingInfo, proposedRow row: Int, proposedDropOperation dropOperation: NSTableView.DropOperation) -> NSDragOperation {

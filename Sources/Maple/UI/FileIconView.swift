@@ -73,10 +73,8 @@ final class FileIconView: NSView {
         collection.allowsMultipleSelection = true
         collection.allowsEmptySelection = true
         collection.backgroundColors = [.controlBackgroundColor]
-        collection.registerForDraggedTypes(FileOperations.supportedDragTypes)
         collection.setDraggingSourceOperationMask(.every, forLocal: true)
         collection.setDraggingSourceOperationMask(.every, forLocal: false)
-        registerForDraggedTypes(FileOperations.supportedDragTypes)
         collection.dataSource = self
         collection.delegate = self
         collection.register(FileIconItem.self, forItemWithIdentifier: FileIconItem.identifier)
@@ -664,6 +662,16 @@ extension FileIconView: NSCollectionViewDataSource, NSCollectionViewDelegate, NS
         return FileOperations.receiveFilePromises(from: draggingInfo, into: destURL)
     }
 
+    /// 供窗口级统一拖拽分发调用：根据窗口坐标定位落盘目标目录（子文件夹图标优先，否则当前目录），并更新对应高亮。
+    func resolveDropDestination(atWindowPoint windowPoint: NSPoint, showHighlight: Bool) -> URL? {
+        collection.resolveExternalDropDestination(atWindowPoint: windowPoint, showHighlight: showHighlight)
+    }
+
+    func clearExternalDropHighlight() {
+        collection.clearExternalDropHighlight()
+        dropHighlightView.isHidden = true
+    }
+
     // MARK: 容器兜底接收拖拽（空文件夹或列表外空白区域）
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
@@ -723,6 +731,14 @@ final class KeyCollectionView: NSCollectionView {
     private var dragStartWindowPoint: NSPoint?
     private var dragInitialSelection: Set<IndexPath> = []
     private var isRubberBandDragging = false
+    private lazy var marqueeLayer: CALayer = {
+        let l = CALayer()
+        l.cornerRadius = 2
+        l.borderWidth = 1
+        l.isHidden = true
+        l.zPosition = 999
+        return l
+    }()
 
     override var acceptsFirstResponder: Bool { true }
 
@@ -806,8 +822,9 @@ final class KeyCollectionView: NSCollectionView {
             }
         }
 
-        // 判断该项在点击前是否已被单独选中，且点在文件名文字区域
-        let wasAlreadySingleSelected = (clickedPath != nil && selectionIndexPaths.count == 1 && selectionIndexPaths.contains(clickedPath!))
+        // 判断该项在点击前是否已被选中（已选中 → 交由原生拖拽文件 / 触发重命名；未选中或空白处 → 按住拖拽框选）
+        let wasAlreadySelected = (clickedPath != nil && selectionIndexPaths.contains(clickedPath!))
+        let wasAlreadySingleSelected = (clickedPath != nil && selectionIndexPaths.count == 1 && wasAlreadySelected)
         let hitName: Bool
         if let path = clickedPath {
             hitName = isPointInName?(path, point) ?? false
@@ -815,17 +832,18 @@ final class KeyCollectionView: NSCollectionView {
             hitName = false
         }
 
-        // 单击空白处且未按 ⌘ / ⇧：与访达一致清空选中
-        if clickedPath == nil && !event.modifierFlags.contains(.command) && !event.modifierFlags.contains(.shift) {
-            if !selectionIndexPaths.isEmpty {
-                deselectAll(nil)
-                onSelectionChanged?()
-            }
+        let isShift = event.modifierFlags.contains(.shift)
+        let isCmd = event.modifierFlags.contains(.command)
+
+        // 空白处或未选中项目（非 Shift 连选）：按下直接进入框选追踪（未拖动仅松手则视为普通单击选中）
+        if clickedPath == nil || (!wasAlreadySelected && !isShift) {
+            trackMarqueeSelection(startEvent: event, clickedPath: clickedPath, isCmd: isCmd, isShift: isShift)
+            return
         }
 
-        let renameCandidate: IndexPath? = (!didEndEditingOnThisClick && wasAlreadySingleSelected && hitName && !event.modifierFlags.contains(.command) && !event.modifierFlags.contains(.shift)) ? clickedPath : nil
+        let renameCandidate: IndexPath? = (!didEndEditingOnThisClick && wasAlreadySingleSelected && hitName && !isCmd && !isShift) ? clickedPath : nil
 
-        // 全权交由 NSCollectionView 原生 mouseDown 处理选中、框选与跨窗口/跨窗格原生拖拽（与 QSpace / 访达一致）
+        // 已选中项目：全权交由 NSCollectionView 原生 mouseDown 处理拖拽文件与重命名
         super.mouseDown(with: event)
         onSelectionChanged?()
 
@@ -840,6 +858,105 @@ final class KeyCollectionView: NSCollectionView {
             }
             pendingRenameWorkItem = work
             DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        }
+    }
+
+    /// 图标视图框选追踪（支持空白处或未选中项目按下拖拽拉框，跨全部分组，带原生半透明蓝框与边缘自动滚动）。
+    private func trackMarqueeSelection(startEvent: NSEvent, clickedPath: IndexPath?, isCmd: Bool, isShift: Bool) {
+        let initialSelection = selectionIndexPaths
+        let startPoint = convert(startEvent.locationInWindow, from: nil)
+
+        // 先即时反馈点击态（点击未选中项立即选中，点击空白处清空）
+        if let path = clickedPath {
+            if isCmd {
+                var next = initialSelection
+                if next.contains(path) { next.remove(path) } else { next.insert(path) }
+                selectionIndexPaths = next
+            } else {
+                selectionIndexPaths = [path]
+            }
+            onSelectionChanged?()
+        } else if !isCmd && !isShift && !initialSelection.isEmpty {
+            deselectAll(nil)
+            onSelectionChanged?()
+        }
+
+        guard let window else { return }
+
+        wantsLayer = true
+        if marqueeLayer.superlayer == nil {
+            layer?.addSublayer(marqueeLayer)
+        }
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            marqueeLayer.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.14).cgColor
+            marqueeLayer.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.65).cgColor
+        }
+
+        var didDrag = false
+        window.trackEvents(matching: [.leftMouseDragged, .leftMouseUp],
+                           timeout: NSEvent.foreverDuration,
+                           mode: .eventTracking) { [weak self] event, stop in
+            guard let self, let event else {
+                stop.pointee = true
+                return
+            }
+            if event.type == .leftMouseUp {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                self.marqueeLayer.isHidden = true
+                CATransaction.commit()
+                stop.pointee = true
+                return
+            }
+
+            self.autoscroll(with: event)
+            let current = self.convert(event.locationInWindow, from: nil)
+            if !didDrag && hypot(current.x - startPoint.x, current.y - startPoint.y) < 3.0 {
+                return
+            }
+            didDrag = true
+            self.mouseDidDrag = true
+
+            let rect = NSRect(
+                x: min(startPoint.x, current.x),
+                y: min(startPoint.y, current.y),
+                width: max(1, abs(current.x - startPoint.x)),
+                height: max(1, abs(current.y - startPoint.y))
+            )
+
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            self.marqueeLayer.frame = rect
+            self.marqueeLayer.isHidden = false
+            CATransaction.commit()
+
+            var touched = Set<IndexPath>()
+            for section in 0..<self.numberOfSections {
+                let count = self.numberOfItems(inSection: section)
+                for item in 0..<count {
+                    let ip = IndexPath(item: item, section: section)
+                    if let attrs = self.layoutAttributesForItem(at: ip), attrs.frame.intersects(rect) {
+                        touched.insert(ip)
+                    }
+                }
+            }
+            if let path = clickedPath {
+                touched.insert(path)
+            }
+
+            let newSelection: Set<IndexPath>
+            if isCmd {
+                newSelection = initialSelection.symmetricDifference(touched)
+            } else if isShift {
+                newSelection = initialSelection.union(touched)
+            } else {
+                newSelection = touched
+            }
+
+            if self.selectionIndexPaths != newSelection {
+                self.selectionIndexPaths = newSelection
+                self.onSelectionChanged?()
+            }
         }
     }
 
@@ -939,6 +1056,30 @@ final class KeyCollectionView: NSCollectionView {
         }
     }
 
+    func resolveExternalDropDestination(atWindowPoint windowPoint: NSPoint, showHighlight: Bool) -> URL? {
+        let localPoint = convert(windowPoint, from: nil)
+        if let ip = indexPathForItem(at: localPoint),
+           let targetItem = itemProvider?(ip),
+           targetItem.isDirectory {
+            if showHighlight {
+                updateDropHighlight(folderIndexPath: ip)
+            }
+            return targetItem.url
+        }
+        guard let current = currentFolderURLProvider?() else {
+            clearDropHighlight()
+            return nil
+        }
+        if showHighlight {
+            updateDropHighlight(folderIndexPath: nil)
+        }
+        return current
+    }
+
+    func clearExternalDropHighlight() {
+        clearDropHighlight()
+    }
+
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
         guard let (_, destURL, folderIP) = resolveDropTarget(for: sender) else {
             clearDropHighlight()
@@ -988,6 +1129,10 @@ final class KeyCollectionView: NSCollectionView {
             return true
         }
         return FileOperations.receiveFilePromises(from: sender, into: destURL)
+    }
+
+    override func concludeDragOperation(_ sender: (any NSDraggingInfo)?) {
+        clearDropHighlight()
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {

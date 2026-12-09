@@ -138,6 +138,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                 }
 
+                // 标签页切换快捷键：⌃Tab / ⌃⇧Tab 与 ⇧⌘[ / ⇧⌘]
+                if flags == [.control] && event.keyCode == 48 {
+                    self?.pane()?.selectNextTab()
+                    return nil
+                }
+                if flags == [.control, .shift] && event.keyCode == 48 {
+                    self?.pane()?.selectPreviousTab()
+                    return nil
+                }
+                if !isEditingText && flags == [.command, .shift] {
+                    if event.keyCode == 33 { // [
+                        self?.pane()?.selectPreviousTab()
+                        return nil
+                    }
+                    if event.keyCode == 30 { // ]
+                        self?.pane()?.selectNextTab()
+                        return nil
+                    }
+                }
+
                 // 前进与后退快捷键（保持与浏览器一致）：
                 // 后退：⌘[、⌘←（Cmd+左箭头）、⌥←（Option/Alt+左箭头）
                 // 前进：⌘]、⌘→（Cmd+右箭头）、⌥→（Option/Alt+右箭头）
@@ -416,6 +436,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let fileMenu = NSMenu(title: "文件".localized)
         fileItem.submenu = fileMenu
         add(fileMenu, "新建窗口", #selector(openNewWindowAction), "n", [.command])
+        add(fileMenu, "新建标签页", #selector(newTabAction), "t", [.command])
+        add(fileMenu, "重新打开关闭的标签页", #selector(reopenClosedTabAction), "t", [.command, .shift])
         add(fileMenu, "新建文件夹", #selector(newFolderAction), "n", [.command, .shift])
         add(fileMenu, "重命名", #selector(renameAction), "", [])
         add(fileMenu, "制作副本", #selector(duplicateAction), "d", [.command])
@@ -430,7 +452,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fileMenu.addItem(.separator())
         add(fileMenu, "显示简介", #selector(infoAction), "i", [.command])
         fileMenu.addItem(.separator())
-        add(fileMenu, "关闭窗口", #selector(NSWindow.performClose(_:)), "w", [.command])
+        add(fileMenu, "关闭标签页", #selector(closeTabOrWindowAction), "w", [.command])
 
         // 编辑（走响应链，保证文本框里仍能正常撤销/重做/拷贝粘贴）
         let editItem = NSMenuItem()
@@ -514,7 +536,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         windowItem.submenu = windowMenu
         windowMenu.addItem(withTitle: "最小化".localized, action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         windowMenu.addItem(withTitle: "缩放".localized, action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
-        windowMenu.addItem(withTitle: "关闭窗口".localized, action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windowMenu.addItem(.separator())
+        add(windowMenu, "上一个标签页", #selector(previousTabAction), "[", [.command, .shift])
+        add(windowMenu, "下一个标签页", #selector(nextTabAction), "]", [.command, .shift])
+        windowMenu.addItem(.separator())
+        windowMenu.addItem(withTitle: "关闭窗口".localized, action: #selector(NSWindow.performClose(_:)), keyEquivalent: "")
         NSApp.windowsMenu = windowMenu
 
         NSApp.mainMenu = mainMenu
@@ -612,6 +638,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             pane()?.selectAll()
         }
+    }
+
+    @objc private func newTabAction() {
+        guard let targetPane = pane() else {
+            reopenMainWindowAction()
+            return
+        }
+        targetPane.openNewTab()
+    }
+
+    @objc private func reopenClosedTabAction() {
+        pane()?.reopenClosedTab()
+    }
+
+    @objc private func previousTabAction() {
+        pane()?.selectPreviousTab()
+    }
+
+    @objc private func nextTabAction() {
+        pane()?.selectNextTab()
+    }
+
+    @objc private func closeTabOrWindowAction() {
+        if let keyWindow = NSApp.keyWindow,
+           let controller = keyWindow.windowController as? MainWindowController,
+           let focusedPane = controller.pane(),
+           focusedPane.closeCurrentTab() {
+            return
+        }
+        NSApp.keyWindow?.performClose(nil)
     }
 
     @objc private func newFolderAction() { pane()?.createFolder() }

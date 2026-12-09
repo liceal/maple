@@ -115,7 +115,6 @@ final class FileGalleryView: NSView {
     private func setup() {
         wantsLayer = true
         layer?.masksToBounds = true
-        registerForDraggedTypes(FileOperations.supportedDragTypes)
 
         // 1. 主预览舞台
         stageContainer.translatesAutoresizingMaskIntoConstraints = false
@@ -179,7 +178,6 @@ final class FileGalleryView: NSView {
         collection.register(GallerySectionHeader.self,
                             forSupplementaryViewOfKind: NSCollectionView.elementKindSectionHeader,
                             withIdentifier: GallerySectionHeader.identifier)
-        collection.registerForDraggedTypes(FileOperations.supportedDragTypes)
         collection.setDraggingSourceOperationMask(.every, forLocal: true)
         collection.setDraggingSourceOperationMask(.every, forLocal: false)
 
@@ -555,6 +553,16 @@ final class FileGalleryView: NSView {
 
     // MARK: - 舞台区域兜底接收拖拽
 
+    /// 供窗口级统一拖拽分发调用：根据窗口坐标定位画廊缩略图文件夹或当前目录，并更新高亮。
+    func resolveDropDestination(atWindowPoint windowPoint: NSPoint, showHighlight: Bool) -> URL? {
+        collection.resolveExternalDropDestination(atWindowPoint: windowPoint, showHighlight: showHighlight)
+    }
+
+    func clearExternalDropHighlight() {
+        collection.clearExternalDropHighlight()
+        dropHighlightView.isHidden = true
+    }
+
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
         guard FileOperations.canAcceptDrop(from: sender), let destURL = currentFolderURL else {
             dropHighlightView.isHidden = true
@@ -874,6 +882,31 @@ private final class GalleryCollectionView: NSCollectionView {
         }
     }
 
+    func resolveExternalDropDestination(atWindowPoint windowPoint: NSPoint, showHighlight: Bool) -> URL? {
+        let localPoint = convert(windowPoint, from: nil)
+        if bounds.contains(localPoint),
+           let ip = indexPathForItem(at: localPoint),
+           let targetItem = itemProvider?(ip),
+           targetItem.isDirectory {
+            if showHighlight {
+                updateDropHighlight(folderIP: ip)
+            }
+            return targetItem.url
+        }
+        guard let current = currentFolderURLProvider?() else {
+            clearDropHighlight()
+            return nil
+        }
+        if showHighlight {
+            updateDropHighlight(folderIP: nil)
+        }
+        return current
+    }
+
+    func clearExternalDropHighlight() {
+        clearDropHighlight()
+    }
+
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
         guard let (_, destURL, folderIP) = resolveDropTarget(for: sender) else {
             clearDropHighlight()
@@ -909,6 +942,10 @@ private final class GalleryCollectionView: NSCollectionView {
             return true
         }
         return FileOperations.receiveFilePromises(from: sender, into: destURL)
+    }
+
+    override func concludeDragOperation(_ sender: (any NSDraggingInfo)?) {
+        clearDropHighlight()
     }
 }
 

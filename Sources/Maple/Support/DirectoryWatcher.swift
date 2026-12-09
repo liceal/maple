@@ -37,7 +37,9 @@ final class DirectoryWatcher {
         let callback: FSEventStreamCallback = { (streamRef, clientCallBackInfo, numEvents, eventPaths, eventFlags, eventIds) in
             guard let clientCallBackInfo = clientCallBackInfo else { return }
             let watcher = Unmanaged<DirectoryWatcher>.fromOpaque(clientCallBackInfo).takeUnretainedValue()
-            watcher.onChange()
+            RunLoop.main.perform(inModes: [.default]) { [weak watcher] in
+                watcher?.onChange()
+            }
         }
 
         let pathsToWatch = [path] as CFArray
