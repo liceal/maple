@@ -11,6 +11,7 @@ struct PaneTabItem: Equatable {
     var tagName: String?
     var isAllTagsMode: Bool
     var isSharedView: Bool
+    var isRecentsView: Bool
     var isPinned: Bool
 
     init(
@@ -23,22 +24,25 @@ struct PaneTabItem: Equatable {
         tagName: String? = nil,
         isAllTagsMode: Bool = false,
         isSharedView: Bool = false,
+        isRecentsView: Bool = false,
         isPinned: Bool = false
     ) {
         let std = url.standardizedFileURL
         self.id = id
         self.url = std
-        self.title = title ?? Self.displayTitle(for: std, tagName: tagName, isAllTagsMode: isAllTagsMode, isSharedView: isSharedView)
+        self.title = title ?? Self.displayTitle(for: std, tagName: tagName, isAllTagsMode: isAllTagsMode, isSharedView: isSharedView, isRecentsView: isRecentsView)
         self.backStack = backStack
         self.forwardStack = forwardStack
         self.displayedLocation = displayedLocation ?? std
         self.tagName = tagName
         self.isAllTagsMode = isAllTagsMode
         self.isSharedView = isSharedView
+        self.isRecentsView = isRecentsView
         self.isPinned = isPinned
     }
 
-    static func displayTitle(for url: URL, tagName: String?, isAllTagsMode: Bool, isSharedView: Bool) -> String {
+    static func displayTitle(for url: URL, tagName: String?, isAllTagsMode: Bool, isSharedView: Bool, isRecentsView: Bool = false) -> String {
+        if isRecentsView { return "最近使用".localized }
         if isSharedView { return "共享".localized }
         if let tagName { return tagName }
         if isAllTagsMode { return "所有标签".localized }
@@ -54,6 +58,7 @@ struct PaneTabItem: Equatable {
             && lhs.tagName == rhs.tagName
             && lhs.isAllTagsMode == rhs.isAllTagsMode
             && lhs.isSharedView == rhs.isSharedView
+            && lhs.isRecentsView == rhs.isRecentsView
             && lhs.isPinned == rhs.isPinned
     }
 }

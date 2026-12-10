@@ -449,6 +449,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, QLPrevie
             self?.workspace.showSharedInFocusedPane()
             self?.updateNavTitle()
         }
+        sidebar.onSelectRecents = { [weak self] in
+            self?.workspace.showRecentsInFocusedPane()
+            self?.updateNavTitle()
+        }
+        sidebar.onSelectAirDrop = {
+            let airDropURL = URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app/Contents/Applications/AirDrop.app")
+            if FileManager.default.fileExists(atPath: airDropURL.path) {
+                NSWorkspace.shared.open(airDropURL)
+            } else if let schemeURL = URL(string: "nwnode://domain-AirDrop") {
+                NSWorkspace.shared.open(schemeURL)
+            }
+        }
         workspace.onRequestDeleteTag = { [weak self] tag in
             self?.sidebar.confirmAndDeleteTag(named: tag)
         }
@@ -471,6 +483,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, QLPrevie
         workspace.onQuickLook = { [weak self] pane in
             self?.toggleQuickLook(for: pane)
         }
+        workspace.onSelectionChange = { [weak self] pane in
+            self?.refreshQuickLookIfVisible(for: pane)
+        }
         workspace.onNavigate = { [weak self] pane in
             self?.sidebar.select(url: pane.currentURL)
             self?.updateNavTitle()
@@ -478,6 +493,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, QLPrevie
         workspace.onFocusChange = { [weak self] pane in
             if pane.isAllTagsMode {
                 self?.sidebar.selectAllTagsRow(scrollToVisible: false)
+            } else if pane.isRecentsView {
+                self?.sidebar.selectRecentsRow(scrollToVisible: false)
             } else if pane.isSharedView {
                 self?.sidebar.selectSharedRow(scrollToVisible: false)
             } else if let tag = pane.tagName, pane.isTagView {
@@ -1107,15 +1124,64 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, QLPrevie
         guard let panel = QLPreviewPanel.shared() else { return }
         if panel.isVisible {
             panel.orderOut(nil)
+            window?.makeKey()
             return
         }
-        let selection = pane.currentSelection().map { $0.url }
-        let urls = selection.isEmpty ? [pane.currentURL] : selection
-        previewItems = urls
+        updateQuickLookItems(for: pane)
         panel.dataSource = self
         panel.delegate = self
-        panel.makeKeyAndOrderFront(nil)
+        // 保持焦点仍在主窗口列表/图标/分栏/画廊上，按上下左右方向键可直接切换文件并同步刷新预览
+        panel.orderFront(nil)
         panel.reloadData()
+        window?.makeKey()
+    }
+
+    func refreshQuickLookIfVisible(for pane: PaneView) {
+        guard QLPreviewPanel.sharedPreviewPanelExists(),
+              let panel = QLPreviewPanel.shared(),
+              panel.isVisible else { return }
+        updateQuickLookItems(for: pane)
+        panel.dataSource = self
+        panel.delegate = self
+        panel.reloadData()
+    }
+
+    private func updateQuickLookItems(for pane: PaneView) {
+        let selection = pane.currentSelection().map { $0.url }
+        previewItems = selection.isEmpty ? [pane.currentURL] : selection
+    }
+
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
+        true
+    }
+
+    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        panel.dataSource = self
+        panel.delegate = self
+    }
+
+    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        panel.dataSource = nil
+        panel.delegate = nil
+    }
+
+    func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
+        guard event.type == .keyDown else { return false }
+        let code = event.keyCode
+        // 即便用户点过预览浮窗使其成为焦点，方向键仍转发给主窗口列表切换文件并联动预览
+        if code == 123 || code == 124 || code == 125 || code == 126 {
+            window?.makeKey()
+            if let responder = window?.firstResponder {
+                responder.keyDown(with: event)
+            }
+            return true
+        }
+        if code == 49 || code == 53 { // Space / Esc
+            panel.orderOut(nil)
+            window?.makeKey()
+            return true
+        }
+        return false
     }
 
     func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {

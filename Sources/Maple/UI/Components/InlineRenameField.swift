@@ -184,6 +184,27 @@ final class InlineRenameField: NSTextField, NSTextFieldDelegate, NSTextViewDeleg
         }
     }
 
+    /// 处理行内重命名时的 ⌘ + Backspace：
+    /// - 未选中任何文字时：删除光标左侧直至行首的全部文字；
+    /// - 已选中文字时：静默退出重命名并返回 false，交由文件菜单执行「移到废纸篓」（删除文件）。
+    func handleCommandBackspace() -> Bool {
+        guard let editor = currentEditor() as? NSTextView else { return false }
+        let sel = editor.selectedRange()
+        if sel.length > 0 {
+            cancelSilently()
+            return false
+        }
+        guard sel.location > 0 else { return true }
+        let rangeToLeft = NSRange(location: 0, length: sel.location)
+        if editor.shouldChangeText(in: rangeToLeft, replacementString: "") {
+            editor.replaceCharacters(in: rangeToLeft, with: "")
+            editor.didChangeText()
+            editor.setSelectedRange(NSRange(location: 0, length: 0))
+            controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: self))
+        }
+        return true
+    }
+
     func commitAndClose() {
         let latest = (currentEditor() as? NSTextView)?.string ?? stringValue
         finishEditing(text: latest, commit: true)

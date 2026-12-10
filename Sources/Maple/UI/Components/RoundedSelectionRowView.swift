@@ -177,23 +177,36 @@ final class GroupTableRowView: NSTableRowView {
     }
 }
 
-/// 列表文件行视图：支持组内独立斑马线交替底色与四边拉满高亮（树形/列表视图四边拉满无圆角，圆角仅保留给分栏视图）
+/// 列表文件行视图：支持组内独立斑马线交替底色与列宽范围内高亮（最右侧预留空白区不随行高亮，作为独立空白区）。
 final class FileListRowView: ColumnTableRowView {
+
+    private func contentHighlightWidth() -> CGFloat {
+        var candidateView: NSView? = superview
+        while let v = candidateView {
+            if let table = v as? NSOutlineView,
+               let listOwner = table.dataSource as? FileListView,
+               listOwner.contentColumnsWidth > 0 {
+                return min(bounds.width, listOwner.contentColumnsWidth)
+            }
+            candidateView = v.superview
+        }
+        return bounds.width
+    }
 
     override func drawSelection(in dirtyRect: NSRect) {
         guard isSelected else { return }
         let color = isEmphasized ? NSColor.selectedContentBackgroundColor : NSColor.unemphasizedSelectedContentBackgroundColor
         color.setFill()
-        bounds.fill()
+        let rect = NSRect(x: 0, y: 0, width: contentHighlightWidth(), height: bounds.height)
+        rect.fill()
     }
 
     override func drawBackground(in dirtyRect: NSRect) {
         let baseColor = NSColor.controlBackgroundColor
-        guard AppSettings.showZebraStripes else {
-            baseColor.setFill()
-            bounds.fill()
-            return
-        }
+        baseColor.setFill()
+        bounds.fill()
+
+        guard AppSettings.showZebraStripes else { return }
 
         var candidateView: NSView? = superview
         var table: NSOutlineView?
@@ -204,17 +217,9 @@ final class FileListRowView: ColumnTableRowView {
             }
             candidateView = v.superview
         }
-        guard let table else {
-            baseColor.setFill()
-            bounds.fill()
-            return
-        }
+        guard let table else { return }
         let row = table.row(for: self)
-        guard row >= 0 else {
-            baseColor.setFill()
-            bounds.fill()
-            return
-        }
+        guard row >= 0 else { return }
 
         let fileIndexWithinGroup: Int
         if let listOwner = table.dataSource as? FileListView, !listOwner.hasGroupHeaders {
@@ -230,11 +235,13 @@ final class FileListRowView: ColumnTableRowView {
             fileIndexWithinGroup = idx
         }
 
-        let stripeColor = NSColor.alternatingContentBackgroundColors.count > 1
-            ? NSColor.alternatingContentBackgroundColors[1]
-            : (baseColor.blended(withFraction: 0.04, of: .labelColor) ?? baseColor)
-        let color = (fileIndexWithinGroup % 2 == 1) ? stripeColor : baseColor
-        color.setFill()
-        bounds.fill()
+        if fileIndexWithinGroup % 2 == 1 {
+            let stripeColor = NSColor.alternatingContentBackgroundColors.count > 1
+                ? NSColor.alternatingContentBackgroundColors[1]
+                : (baseColor.blended(withFraction: 0.04, of: .labelColor) ?? baseColor)
+            stripeColor.setFill()
+            let rect = NSRect(x: 0, y: 0, width: contentHighlightWidth(), height: bounds.height)
+            rect.fill()
+        }
     }
 }

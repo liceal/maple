@@ -218,31 +218,95 @@ struct FileItem: Hashable {
 
 /// 「所有者」「群组」这类列的取值。
 ///
-/// 这两个属性用 URLResourceValues 取不到（Swift 侧没有对应的键），
-/// 只能走 attributesOfItem。这里加了缓存，列表滚动时不会反复读磁盘。
+/// 文件的扩展元数据查询（包版本号、系统注释），内部均走 NSCache，列表滚动/排序时不会反复读磁盘。
 enum FileDetails {
 
-    private static let cache: NSCache<NSString, NSString> = {
+    private static let versionCache: NSCache<NSString, NSString> = {
         let cache = NSCache<NSString, NSString>()
         cache.countLimit = 4000
         return cache
     }()
 
-    /// 读取文件的所有者与所属组。
-    static func ownerAndGroup(of url: URL) -> (owner: String, group: String) {
+    private static let commentCache: NSCache<NSString, NSString> = {
+        let cache = NSCache<NSString, NSString>()
+        cache.countLimit = 4000
+        return cache
+    }()
+
+    /// 读取包/应用的版本号（CFBundleShortVersionString / CFBundleVersion）。
+    static func version(of url: URL, isPackage: Bool) -> String {
+        guard isPackage else { return "" }
         let key = url.path as NSString
-        if let cached = cache.object(forKey: key) {
-            let parts = (cached as String).components(separatedBy: "\t")
-            return (parts.first ?? "", parts.count > 1 ? parts[1] : "")
+        if let cached = versionCache.object(forKey: key) {
+            return cached as String
         }
-        var owner = ""
-        var group = ""
-        if let attributes = try? FileManager.default.attributesOfItem(atPath: url.path) {
-            owner = attributes[.ownerAccountName] as? String ?? ""
-            group = attributes[.groupOwnerAccountName] as? String ?? ""
+        var result = ""
+        if let info = Bundle(url: url)?.infoDictionary {
+            if let short = info["CFBundleShortVersionString"] as? String, !short.isEmpty {
+                result = short
+            } else if let build = info["CFBundleVersion"] as? String, !build.isEmpty {
+                result = build
+            }
         }
-        cache.setObject("\(owner)\t\(group)" as NSString, forKey: key)
-        return (owner, group)
+        versionCache.setObject(result as NSString, forKey: key)
+        return result
+    }
+
+    /// 读取文件的系统注释（com.apple.metadata:kMDItemFinderComment 扩展属性）。
+    static func finderComment(of url: URL) -> String {
+        let key = url.path as NSString
+        if let cached = commentCache.object(forKey: key) {
+            return cached as String
+        }
+        let attrName = "com.apple.metadata:kMDItemFinderComment"
+        var result = ""
+        let length = getxattr(url.path, attrName, nil, 0, 0, 0)
+        if length > 0 {
+            var data = Data(count: length)
+            let readLen = data.withUnsafeMutableBytes { buf in
+                getxattr(url.path, attrName, buf.baseAddress, length, 0, 0)
+            }
+            if readLen > 0 {
+                if let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? String {
+                    result = plist.trimmingCharacters(in: .whitespacesAndNewlines)
+                } else if let str = String(data: data, encoding: .utf8) {
+                    result = str.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+            }
+        }
+        commentCache.setObject(result as NSString, forKey: key)
+        return result
+    }
+
+    /// 写入文件的系统注释（com.apple.metadata:kMDItemFinderComment，与系统完全兼容）。
+    @discardableResult
+    static func setFinderComment(_ comment: String, for url: URL) -> Bool {
+        let attrName = "com.apple.metadata:kMDItemFinderComment"
+        let trimmed = comment.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = url.path as NSString
+
+        if trimmed.isEmpty {
+            let res = removexattr(url.path, attrName, 0)
+            commentCache.setObject("" as NSString, forKey: key)
+            return res == 0 || errno == ENOATTR
+        }
+
+        guard let data = try? PropertyListSerialization.data(
+            fromPropertyList: trimmed,
+            format: .binary,
+            options: 0
+        ) else {
+            return false
+        }
+
+        let res = data.withUnsafeBytes { buf in
+            setxattr(url.path, attrName, buf.baseAddress, data.count, 0, 0)
+        }
+        if res == 0 {
+            commentCache.setObject(trimmed as NSString, forKey: key)
+            return true
+        }
+        return false
     }
 }
 

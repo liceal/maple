@@ -174,6 +174,7 @@ final class WorkspaceArea: NSView {
 
     var onFocusChange: ((PaneView) -> Void)?
     var onQuickLook: ((PaneView) -> Void)?
+    var onSelectionChange: ((PaneView) -> Void)?
     var onNavigate: ((PaneView) -> Void)?
     /// 焦点窗格的显示类型变化（顶部工具栏据此同步）。
     var onViewModeChange: ((PaneView) -> Void)?
@@ -591,6 +592,10 @@ final class WorkspaceArea: NSView {
         (focusedPane ?? panes.first)?.showShared()
     }
 
+    func showRecentsInFocusedPane() {
+        (focusedPane ?? panes.first)?.showRecents()
+    }
+
     /// 查询是否有窗格正在展示指定标签
     func isShowingTag(_ tag: String) -> Bool {
         panes.contains(where: { $0.isTagView && $0.tagName == tag })
@@ -712,6 +717,11 @@ extension WorkspaceArea: PaneViewDelegate {
 
     func paneDidRequestQuickLook(_ pane: PaneView) {
         onQuickLook?(pane)
+    }
+
+    func paneDidChangeSelection(_ pane: PaneView) {
+        guard pane === focusedPane else { return }
+        onSelectionChange?(pane)
     }
 
     func paneCanOpenInOtherPane(_ pane: PaneView) -> Bool {

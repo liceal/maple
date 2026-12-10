@@ -1,5 +1,32 @@
 import AppKit
 
+/// 统一的列分隔线视觉绘制规范（列表视图与分栏视图共用）：
+/// 常态 1px 系统分隔线，鼠标悬浮为半透明系统强调色，拖拽中为高亮系统强调色。
+enum ColumnDividerStyle {
+    enum State {
+        case normal
+        case hovered
+        case dragging
+    }
+
+    static func drawVerticalLine(atX rawX: CGFloat, height: CGFloat, scale: CGFloat, state: State) {
+        let safeScale = max(1, scale)
+        let lineW = 1.0 / safeScale
+        let x = (rawX * safeScale).rounded() / safeScale
+        switch state {
+        case .dragging:
+            NSColor.controlAccentColor.withAlphaComponent(0.85).setFill()
+            NSRect(x: x - 0.5, y: 0, width: max(1.5, lineW * 2), height: height).fill()
+        case .hovered:
+            NSColor.controlAccentColor.withAlphaComponent(0.55).setFill()
+            NSRect(x: x - 0.5, y: 0, width: max(1.5, lineW * 2), height: height).fill()
+        case .normal:
+            NSColor.separatorColor.setFill()
+            NSRect(x: x, y: 0, width: lineW, height: height).fill()
+        }
+    }
+}
+
 /// 可拖动的分隔条。
 /// 平时完全透明（只露出底色的一道 1pt 细缝），指针进入时只换调整光标，
 /// 不做任何描边或高亮，保持界面简洁。

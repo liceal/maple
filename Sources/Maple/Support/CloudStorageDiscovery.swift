@@ -192,3 +192,75 @@ final class SharedFilesSearch {
         onUpdate?(items)
     }
 }
+
+/// 侧栏「最近使用」虚拟视图查询器：通过系统 Spotlight 元数据列出近期打开/使用过的文件。
+final class RecentFilesSearch {
+
+    private var query: NSMetadataQuery?
+    private var observerTokens: [NSObjectProtocol] = []
+    private var onUpdate: (([FileItem]) -> Void)?
+
+    func start(onUpdate: @escaping ([FileItem]) -> Void) {
+        stop()
+        self.onUpdate = onUpdate
+
+        let q = NSMetadataQuery()
+        let since = Date(timeIntervalSinceNow: -30 * 24 * 3600) as NSDate
+        q.predicate = NSPredicate(
+            format: "(kMDItemLastUsedDate >= %@) AND (kMDItemContentType != 'public.folder')",
+            since
+        )
+        q.searchScopes = [NSMetadataQueryUserHomeScope]
+        q.sortDescriptors = [NSSortDescriptor(key: "kMDItemLastUsedDate", ascending: false)]
+
+        let center = NotificationCenter.default
+        let finishToken = center.addObserver(forName: .NSMetadataQueryDidFinishGathering, object: q, queue: .main) { [weak self] _ in
+            self?.emitResults()
+        }
+        let updateToken = center.addObserver(forName: .NSMetadataQueryDidUpdate, object: q, queue: .main) { [weak self] _ in
+            self?.emitResults()
+        }
+        observerTokens = [finishToken, updateToken]
+        query = q
+        q.start()
+    }
+
+    func stop() {
+        for token in observerTokens {
+            NotificationCenter.default.removeObserver(token)
+        }
+        observerTokens.removeAll()
+        query?.stop()
+        query = nil
+        onUpdate = nil
+    }
+
+    deinit {
+        stop()
+    }
+
+    private func emitResults() {
+        guard let q = query else { return }
+        q.disableUpdates()
+        defer { q.enableUpdates() }
+
+        let homeLibrary = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library").path
+        var seen = Set<String>()
+        var items: [FileItem] = []
+        let limit = 200
+
+        for idx in 0..<q.resultCount {
+            if items.count >= limit { break }
+            guard let mdItem = q.result(at: idx) as? NSMetadataItem,
+                  let path = mdItem.value(forAttribute: NSMetadataItemPathKey) as? String else { continue }
+            if path.hasPrefix(homeLibrary) { continue }
+            let url = URL(fileURLWithPath: path).standardizedFileURL
+            if url.lastPathComponent.hasPrefix(".") { continue }
+            if seen.insert(url.path).inserted, let fileItem = FileItem(url: url) {
+                items.append(fileItem)
+            }
+        }
+
+        onUpdate?(items)
+    }
+}

@@ -3,7 +3,7 @@ import AppKit
 /// 侧栏数据节点：分组标题（.group）、文件夹（.folder）、远程服务器（.server）、连接服务器入口（.connectServer）或标签（.tag）。
 final class SidebarNode: NSObject {
 
-    enum Kind { case group, folder, shared, server, connectServer, tag, allTags }
+    enum Kind { case group, folder, airDrop, recents, shared, server, connectServer, tag, allTags }
 
     let kind: Kind
     let title: String
@@ -61,7 +61,7 @@ final class SidebarNode: NSObject {
     /// 是否支持在所属分组内按住拖拽调整位置
     var isReorderable: Bool {
         switch kind {
-        case .folder, .shared, .server, .tag:
+        case .folder, .airDrop, .recents, .shared, .server, .tag:
             return true
         case .group, .connectServer, .allTags:
             return false
@@ -70,6 +70,12 @@ final class SidebarNode: NSObject {
 
     /// 分组内拖拽排序的稳定唯一标识
     var reorderIdentifier: String {
+        if kind == .airDrop {
+            return "favorites.airdrop"
+        }
+        if kind == .recents {
+            return "favorites.recents"
+        }
         if kind == .shared {
             return "icloud.shared"
         }
@@ -84,6 +90,56 @@ final class SidebarNode: NSObject {
         }
         return title
     }
+
+    /// 边栏单项显示/隐藏的稳定唯一标识
+    var visibilityIdentifier: String {
+        switch kind {
+        case .airDrop:
+            return "favorites.airdrop"
+        case .recents:
+            return "favorites.recents"
+        case .shared:
+            return "icloud.shared"
+        case .connectServer:
+            return "servers.connect"
+        case .allTags:
+            return "tags.allTags"
+        case .server:
+            if let entry = serverEntry, !entry.id.isEmpty {
+                return entry.id
+            }
+            if let url {
+                return url.standardizedFileURL.path
+            }
+            return title
+        case .tag:
+            return tag ?? title
+        case .folder:
+            return url?.standardizedFileURL.path ?? title
+        case .group:
+            return category?.rawValue ?? title
+        }
+    }
+}
+
+/// 供设置窗口「边栏」面板展示的单项配置模型。
+struct SidebarConfigurableItem {
+    let category: SidebarCategory
+    let itemId: String
+    let title: String
+    let icon: NSImage?
+    let dotColor: NSColor?
+    let isVisible: Bool
+    let isTag: Bool
+    let defaultFavoriteURL: URL?
+}
+
+/// 供设置窗口「边栏」面板展示的分组配置模型。
+struct SidebarConfigurableSection {
+    let category: SidebarCategory
+    let title: String
+    let isCategoryVisible: Bool
+    let items: [SidebarConfigurableItem]
 }
 
 /// 侧栏视图：个人收藏 / iCloud / 位置 / 服务器 / 标签 + 底部操作栏。
@@ -98,6 +154,10 @@ final class SidebarView: NSView {
     var onSelectAllTags: (() -> Void)?
     /// 点击 iCloud「共享」。
     var onSelectShared: (() -> Void)?
+    /// 点击「隔空投送」。
+    var onSelectAirDrop: (() -> Void)?
+    /// 点击「最近使用」。
+    var onSelectRecents: (() -> Void)?
     /// 某个标签被移除，通知主窗格清空对应标签视图
     var onTagRemoved: ((String) -> Void)?
     /// 查询窗口是否正在显示某标签
@@ -256,7 +316,8 @@ final class SidebarView: NSView {
         // 底部操作栏（带「⋯」按钮）
         footerBar.translatesAutoresizingMaskIntoConstraints = false
         footerBar.clipsToBounds = true
-        let footerLine = Theme.hairlineView()
+        let footerLine = SidebarSubtleDividerView()
+        footerLine.translatesAutoresizingMaskIntoConstraints = false
         footerBar.addSubview(footerLine)
 
         moreButton.image = Theme.symbol("ellipsis.circle", size: 14.5, weight: .medium)
@@ -406,6 +467,8 @@ final class SidebarView: NSView {
             connect.target = self
             menu.addItem(connect)
             menu.addItem(.separator())
+            menu.addItem(makeHideFromSidebarMenuItem(for: node))
+            menu.addItem(.separator())
             let categoryItem = NSMenuItem(title: "展示分类".localized, action: nil, keyEquivalent: "")
             categoryItem.submenu = makeCategorySubmenu()
             menu.addItem(categoryItem)
@@ -417,6 +480,8 @@ final class SidebarView: NSView {
             let showAll = NSMenuItem(title: "显示所有标签…".localized, action: #selector(showAllTagsFromMenuClicked), keyEquivalent: "")
             showAll.target = self
             menu.addItem(showAll)
+            menu.addItem(.separator())
+            menu.addItem(makeHideFromSidebarMenuItem(for: node))
             let extraTags = Tags.allSystemTags
             if !extraTags.isEmpty {
                 menu.addItem(.separator())
@@ -428,6 +493,23 @@ final class SidebarView: NSView {
                     menu.addItem(item)
                 }
             }
+            return menu
+        }
+
+        // 1c. iCloud 共享 / 隔空投送 / 最近使用入口
+        if node.kind == .shared || node.kind == .airDrop || node.kind == .recents {
+            let openAction: Selector = node.kind == .airDrop
+                ? #selector(openAirDropFromMenuClicked)
+                : (node.kind == .recents ? #selector(openRecentsFromMenuClicked) : #selector(openSharedFromMenuClicked))
+            let openItem = NSMenuItem(title: "打开".localized, action: openAction, keyEquivalent: "")
+            openItem.target = self
+            menu.addItem(openItem)
+            menu.addItem(.separator())
+            menu.addItem(makeHideFromSidebarMenuItem(for: node))
+            menu.addItem(.separator())
+            let categoryItem = NSMenuItem(title: "展示分类".localized, action: nil, keyEquivalent: "")
+            categoryItem.submenu = makeCategorySubmenu()
+            menu.addItem(categoryItem)
             return menu
         }
 
@@ -562,6 +644,9 @@ final class SidebarView: NSView {
             }
 
             menu.addItem(.separator())
+            menu.addItem(makeHideFromSidebarMenuItem(for: node))
+
+            menu.addItem(.separator())
             let refresh = NSMenuItem(title: "刷新".localized, action: #selector(refreshClicked), keyEquivalent: "")
             refresh.target = self
             menu.addItem(refresh)
@@ -600,6 +685,9 @@ final class SidebarView: NSView {
                 copyPath.representedObject = url
                 menu.addItem(copyPath)
             }
+
+            menu.addItem(.separator())
+            menu.addItem(makeHideFromSidebarMenuItem(for: node))
 
             menu.addItem(.separator())
             let refresh = NSMenuItem(title: "刷新".localized, action: #selector(refreshClicked), keyEquivalent: "")
@@ -663,8 +751,10 @@ final class SidebarView: NSView {
             getInfo.representedObject = url
             menu.addItem(getInfo)
 
+            menu.addItem(.separator())
+            menu.addItem(makeHideFromSidebarMenuItem(for: node))
+
             if node.isUserFavorite {
-                menu.addItem(.separator())
                 let remove = NSMenuItem(title: "从个人收藏中移除".localized, action: #selector(removeFavoriteClicked), keyEquivalent: "")
                 remove.target = self
                 remove.representedObject = url
@@ -697,6 +787,45 @@ final class SidebarView: NSView {
         NotificationCenter.default.addObserver(self, selector: #selector(volumesChanged), name: .favoritesDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(volumesChanged), name: .sidebarIconSizeDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(volumesChanged), name: .sidebarIconStyleDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(volumesChanged), name: .sidebarItemsVisibilityDidChange, object: nil)
+    }
+
+    private func makeHideFromSidebarMenuItem(for node: SidebarNode) -> NSMenuItem {
+        let item = NSMenuItem(title: "从边栏中移除".localized, action: #selector(hideSidebarItemClicked(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = node
+        return item
+    }
+
+    @objc private func hideSidebarItemClicked(_ sender: NSMenuItem) {
+        guard let node = (sender.representedObject as? SidebarNode) ?? contextNode,
+              let category = node.category else { return }
+        if node.kind == .tag {
+            let tagName = node.tag ?? node.title
+            if selectedNode()?.tag == tagName {
+                outline.deselectAll(nil)
+            }
+            Tags.hideTagFromSidebar(named: tagName)
+            onTagRemoved?(tagName)
+            reload()
+            return
+        }
+        AppSettings.setSidebarItemVisible(false, id: node.visibilityIdentifier, in: category)
+        reload()
+    }
+
+    @objc private func openSharedFromMenuClicked() {
+        selectSharedRow(scrollToVisible: false)
+        onSelectShared?()
+    }
+
+    @objc private func openAirDropFromMenuClicked() {
+        onSelectAirDrop?()
+    }
+
+    @objc private func openRecentsFromMenuClicked() {
+        selectRecentsRow(scrollToVisible: false)
+        onSelectRecents?()
     }
 
     @objc private func volumesChanged() { reload() }
@@ -710,6 +839,7 @@ final class SidebarView: NSView {
         let previousTag = selectedNode()?.tag
         let previousWasAllTags = (selectedNode()?.kind == .allTags)
         let previousWasShared = (selectedNode()?.kind == .shared)
+        let previousWasRecents = (selectedNode()?.kind == .recents)
 
         let wasRestoring = isRestoringSelection
         isRestoringSelection = true
@@ -723,6 +853,8 @@ final class SidebarView: NSView {
         // 1. 个人收藏（若已开启 iCloud 桌面与文稿同步，桌面/文稿归入 iCloud 分组，与访达保持一致不重复展示）
         if AppSettings.isSidebarCategoryVisible(.favorites) {
             let favorites = SidebarNode(kind: .group, title: SidebarCategory.favorites.title, category: .favorites)
+            favorites.children.append(SidebarNode(kind: .airDrop, title: "隔空投送".localized, symbol: "dot.radiowaves.left.and.right", category: .favorites))
+            favorites.children.append(SidebarNode(kind: .recents, title: "最近使用".localized, symbol: "clock", category: .favorites))
             for (directory, title) in Self.favoriteEntries {
                 if directory == .desktopDirectory && iCloudDesktop != nil { continue }
                 if directory == .documentDirectory && iCloudDocuments != nil { continue }
@@ -757,7 +889,12 @@ final class SidebarView: NSView {
                                                       category: .favorites))
             }
             applySavedOrder(to: favorites)
-            list.append(favorites)
+            favorites.children = favorites.children.filter {
+                AppSettings.isSidebarItemVisible(id: $0.visibilityIdentifier, in: .favorites)
+            }
+            if !favorites.children.isEmpty {
+                list.append(favorites)
+            }
         }
 
         // 2. iCloud（1:1 对齐访达：iCloud 云盘 / 文稿 / 桌面 / 共享）
@@ -773,7 +910,12 @@ final class SidebarView: NSView {
                 }
                 group.children.append(SidebarNode(kind: .shared, title: "共享".localized, symbol: "folder.badge.person.crop", category: .icloud))
                 applySavedOrder(to: group)
-                list.append(group)
+                group.children = group.children.filter {
+                    AppSettings.isSidebarItemVisible(id: $0.visibilityIdentifier, in: .icloud)
+                }
+                if !group.children.isEmpty {
+                    list.append(group)
+                }
             }
         }
 
@@ -805,7 +947,12 @@ final class SidebarView: NSView {
                                                       category: .locations))
             }
             applySavedOrder(to: locations)
-            list.append(locations)
+            locations.children = locations.children.filter {
+                AppSettings.isSidebarItemVisible(id: $0.visibilityIdentifier, in: .locations)
+            }
+            if !locations.children.isEmpty {
+                list.append(locations)
+            }
         }
 
         // 4. 服务器：已挂载的网络卷 + 已保存的常用服务器 + 「连接服务器…」快捷入口
@@ -857,7 +1004,12 @@ final class SidebarView: NSView {
                 )
             )
             applySavedOrder(to: serversGroup)
-            list.append(serversGroup)
+            serversGroup.children = serversGroup.children.filter {
+                AppSettings.isSidebarItemVisible(id: $0.visibilityIdentifier, in: .servers)
+            }
+            if !serversGroup.children.isEmpty {
+                list.append(serversGroup)
+            }
         }
 
         // 5. 标签
@@ -871,8 +1023,12 @@ final class SidebarView: NSView {
                                                  category: .tags))
             }
             // 对齐访达侧栏底部「所有标签…」入口
-            tags.children.append(SidebarNode(kind: .allTags, title: "所有标签…".localized, category: .tags))
-            list.append(tags)
+            if AppSettings.isSidebarItemVisible(id: "tags.allTags", in: .tags) {
+                tags.children.append(SidebarNode(kind: .allTags, title: "所有标签…".localized, category: .tags))
+            }
+            if !tags.children.isEmpty {
+                list.append(tags)
+            }
         }
 
         nodes = list
@@ -882,6 +1038,8 @@ final class SidebarView: NSView {
 
         if previousWasAllTags {
             selectAllTagsRow(scrollToVisible: false)
+        } else if previousWasRecents {
+            selectRecentsRow(scrollToVisible: false)
         } else if previousWasShared {
             selectSharedRow(scrollToVisible: false)
         } else if let tag = previousTag {
@@ -915,6 +1073,313 @@ final class SidebarView: NSView {
             (.musicDirectory, "音乐".localized),
             (.picturesDirectory, "图片".localized)
         ]
+    }
+
+    /// 供设置窗口「边栏」面板读取的所有分组与可勾选子项。
+    static func configurableSidebarSections() -> [SidebarConfigurableSection] {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let iCloudDocuments = CloudStorageDiscovery.iCloudDocumentsURL()
+        let iCloudDesktop = CloudStorageDiscovery.iCloudDesktopURL()
+        var sections: [SidebarConfigurableSection] = []
+
+        func symbolIcon(_ name: String) -> NSImage? {
+            let cfg = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+            return NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(cfg)
+        }
+
+        // 1. 个人收藏
+        var favItems: [SidebarConfigurableItem] = [
+            SidebarConfigurableItem(
+                category: .favorites,
+                itemId: "favorites.airdrop",
+                title: "隔空投送".localized,
+                icon: symbolIcon("dot.radiowaves.left.and.right"),
+                dotColor: nil,
+                isVisible: AppSettings.isSidebarItemVisible(id: "favorites.airdrop", in: .favorites),
+                isTag: false,
+                defaultFavoriteURL: nil
+            ),
+            SidebarConfigurableItem(
+                category: .favorites,
+                itemId: "favorites.recents",
+                title: "最近使用".localized,
+                icon: symbolIcon("clock"),
+                dotColor: nil,
+                isVisible: AppSettings.isSidebarItemVisible(id: "favorites.recents", in: .favorites),
+                isTag: false,
+                defaultFavoriteURL: nil
+            )
+        ]
+        for (directory, title) in favoriteEntries {
+            if directory == .desktopDirectory && iCloudDesktop != nil { continue }
+            if directory == .documentDirectory && iCloudDocuments != nil { continue }
+            guard let url = FileManager.default.urls(for: directory, in: .userDomainMask).first else { continue }
+            let id = url.standardizedFileURL.path
+            let visible = AppSettings.isFavorite(url) && AppSettings.isSidebarItemVisible(id: id, in: .favorites)
+            favItems.append(SidebarConfigurableItem(
+                category: .favorites,
+                itemId: id,
+                title: title,
+                icon: NSWorkspace.shared.icon(forFile: url.path),
+                dotColor: nil,
+                isVisible: visible,
+                isTag: false,
+                defaultFavoriteURL: url
+            ))
+        }
+        let homeId = home.standardizedFileURL.path
+        favItems.append(SidebarConfigurableItem(
+            category: .favorites,
+            itemId: homeId,
+            title: "主目录".localized,
+            icon: symbolIcon("house.fill"),
+            dotColor: nil,
+            isVisible: AppSettings.isFavorite(home) && AppSettings.isSidebarItemVisible(id: homeId, in: .favorites),
+            isTag: false,
+            defaultFavoriteURL: home
+        ))
+        let appURL = URL(fileURLWithPath: "/Applications")
+        let appId = appURL.standardizedFileURL.path
+        favItems.append(SidebarConfigurableItem(
+            category: .favorites,
+            itemId: appId,
+            title: "应用程序".localized,
+            icon: NSWorkspace.shared.icon(forFile: appURL.path),
+            dotColor: nil,
+            isVisible: AppSettings.isFavorite(appURL) && AppSettings.isSidebarItemVisible(id: appId, in: .favorites),
+            isTag: false,
+            defaultFavoriteURL: appURL
+        ))
+        let defaultPaths = AppSettings.defaultFavoritePaths()
+        for path in AppSettings.favorites {
+            let url = URL(fileURLWithPath: path)
+            guard FileManager.default.fileExists(atPath: url.path) else { continue }
+            let id = url.standardizedFileURL.path
+            if defaultPaths.contains(id) { continue }
+            let name = FileManager.default.displayName(atPath: url.path)
+            let title = name.isEmpty ? url.lastPathComponent : name
+            favItems.append(SidebarConfigurableItem(
+                category: .favorites,
+                itemId: id,
+                title: title,
+                icon: NSWorkspace.shared.icon(forFile: url.path),
+                dotColor: nil,
+                isVisible: AppSettings.isSidebarItemVisible(id: id, in: .favorites),
+                isTag: false,
+                defaultFavoriteURL: nil
+            ))
+        }
+        sections.append(SidebarConfigurableSection(
+            category: .favorites,
+            title: SidebarCategory.favorites.title,
+            isCategoryVisible: AppSettings.isSidebarCategoryVisible(.favorites),
+            items: favItems
+        ))
+
+        // 2. iCloud
+        if let cloud = CloudStorageDiscovery.iCloudDriveURL() {
+            var cloudItems: [SidebarConfigurableItem] = []
+            let cloudId = cloud.standardizedFileURL.path
+            cloudItems.append(SidebarConfigurableItem(
+                category: .icloud,
+                itemId: cloudId,
+                title: "iCloud 云盘".localized,
+                icon: symbolIcon("icloud"),
+                dotColor: nil,
+                isVisible: AppSettings.isSidebarItemVisible(id: cloudId, in: .icloud),
+                isTag: false,
+                defaultFavoriteURL: nil
+            ))
+            if let docs = iCloudDocuments {
+                let docsId = docs.standardizedFileURL.path
+                cloudItems.append(SidebarConfigurableItem(
+                    category: .icloud,
+                    itemId: docsId,
+                    title: "文稿".localized,
+                    icon: NSWorkspace.shared.icon(forFile: docs.path),
+                    dotColor: nil,
+                    isVisible: AppSettings.isSidebarItemVisible(id: docsId, in: .icloud),
+                    isTag: false,
+                    defaultFavoriteURL: nil
+                ))
+            }
+            if let desktop = iCloudDesktop {
+                let deskId = desktop.standardizedFileURL.path
+                cloudItems.append(SidebarConfigurableItem(
+                    category: .icloud,
+                    itemId: deskId,
+                    title: "桌面".localized,
+                    icon: NSWorkspace.shared.icon(forFile: desktop.path),
+                    dotColor: nil,
+                    isVisible: AppSettings.isSidebarItemVisible(id: deskId, in: .icloud),
+                    isTag: false,
+                    defaultFavoriteURL: nil
+                ))
+            }
+            cloudItems.append(SidebarConfigurableItem(
+                category: .icloud,
+                itemId: "icloud.shared",
+                title: "共享".localized,
+                icon: symbolIcon("folder.badge.person.crop"),
+                dotColor: nil,
+                isVisible: AppSettings.isSidebarItemVisible(id: "icloud.shared", in: .icloud),
+                isTag: false,
+                defaultFavoriteURL: nil
+            ))
+            sections.append(SidebarConfigurableSection(
+                category: .icloud,
+                title: SidebarCategory.icloud.title,
+                isCategoryVisible: AppSettings.isSidebarCategoryVisible(.icloud),
+                items: cloudItems
+            ))
+        }
+
+        // 3. 位置
+        var locationItems: [SidebarConfigurableItem] = []
+        for volume in localVolumeEntries() {
+            let id = volume.url.standardizedFileURL.path
+            locationItems.append(SidebarConfigurableItem(
+                category: .locations,
+                itemId: id,
+                title: volume.name,
+                icon: NSWorkspace.shared.icon(forFile: volume.url.path),
+                dotColor: nil,
+                isVisible: AppSettings.isSidebarItemVisible(id: id, in: .locations),
+                isTag: false,
+                defaultFavoriteURL: nil
+            ))
+        }
+        for provider in CloudStorageDiscovery.cloudStorageProviders() {
+            let id = provider.url.standardizedFileURL.path
+            locationItems.append(SidebarConfigurableItem(
+                category: .locations,
+                itemId: id,
+                title: provider.name,
+                icon: NSWorkspace.shared.icon(forFile: provider.url.path),
+                dotColor: nil,
+                isVisible: AppSettings.isSidebarItemVisible(id: id, in: .locations),
+                isTag: false,
+                defaultFavoriteURL: nil
+            ))
+        }
+        if let trash = trashURL() {
+            let id = trash.standardizedFileURL.path
+            locationItems.append(SidebarConfigurableItem(
+                category: .locations,
+                itemId: id,
+                title: "废纸篓".localized,
+                icon: NSWorkspace.shared.icon(forFile: trash.path),
+                dotColor: nil,
+                isVisible: AppSettings.isSidebarItemVisible(id: id, in: .locations),
+                isTag: false,
+                defaultFavoriteURL: nil
+            ))
+        }
+        sections.append(SidebarConfigurableSection(
+            category: .locations,
+            title: SidebarCategory.locations.title,
+            isCategoryVisible: AppSettings.isSidebarCategoryVisible(.locations),
+            items: locationItems
+        ))
+
+        // 4. 服务器
+        var serverItems: [SidebarConfigurableItem] = []
+        let mountedNets = ServerConnectWindowController.mountedNetworkVolumes()
+        var handledMountPaths = Set<String>()
+        for entry in AppSettings.savedServers {
+            if let m = entry.url.flatMap({ ServerConnectWindowController.findMountedVolume(matching: $0) }) {
+                handledMountPaths.insert(m.standardizedFileURL.path)
+            }
+            serverItems.append(SidebarConfigurableItem(
+                category: .servers,
+                itemId: entry.id,
+                title: entry.hostDisplay,
+                icon: symbolIcon("server.rack"),
+                dotColor: nil,
+                isVisible: AppSettings.isSidebarItemVisible(id: entry.id, in: .servers),
+                isTag: false,
+                defaultFavoriteURL: nil
+            ))
+        }
+        for net in mountedNets where !handledMountPaths.contains(net.url.standardizedFileURL.path) {
+            let id = net.url.standardizedFileURL.path
+            serverItems.append(SidebarConfigurableItem(
+                category: .servers,
+                itemId: id,
+                title: net.name,
+                icon: symbolIcon("externaldrive.connected.to.line.below"),
+                dotColor: nil,
+                isVisible: AppSettings.isSidebarItemVisible(id: id, in: .servers),
+                isTag: false,
+                defaultFavoriteURL: nil
+            ))
+        }
+        serverItems.append(SidebarConfigurableItem(
+            category: .servers,
+            itemId: "servers.connect",
+            title: "连接服务器…".localized,
+            icon: symbolIcon("plus.circle"),
+            dotColor: nil,
+            isVisible: AppSettings.isSidebarItemVisible(id: "servers.connect", in: .servers),
+            isTag: false,
+            defaultFavoriteURL: nil
+        ))
+        sections.append(SidebarConfigurableSection(
+            category: .servers,
+            title: SidebarCategory.servers.title,
+            isCategoryVisible: AppSettings.isSidebarCategoryVisible(.servers),
+            items: serverItems
+        ))
+
+        // 5. 标签
+        var tagItems: [SidebarConfigurableItem] = []
+        var seenTags = Set<String>()
+        for tag in Tags.all {
+            if seenTags.insert(tag.name).inserted {
+                tagItems.append(SidebarConfigurableItem(
+                    category: .tags,
+                    itemId: tag.name,
+                    title: tag.name,
+                    icon: nil,
+                    dotColor: tag.color,
+                    isVisible: true,
+                    isTag: true,
+                    defaultFavoriteURL: nil
+                ))
+            }
+        }
+        for tag in Tags.allSystemTags {
+            if seenTags.insert(tag.name).inserted {
+                tagItems.append(SidebarConfigurableItem(
+                    category: .tags,
+                    itemId: tag.name,
+                    title: tag.name,
+                    icon: nil,
+                    dotColor: tag.color,
+                    isVisible: Tags.isTagInSidebar(named: tag.name),
+                    isTag: true,
+                    defaultFavoriteURL: nil
+                ))
+            }
+        }
+        tagItems.append(SidebarConfigurableItem(
+            category: .tags,
+            itemId: "tags.allTags",
+            title: "所有标签…".localized,
+            icon: symbolIcon("tag"),
+            dotColor: nil,
+            isVisible: AppSettings.isSidebarItemVisible(id: "tags.allTags", in: .tags),
+            isTag: false,
+            defaultFavoriteURL: nil
+        ))
+        sections.append(SidebarConfigurableSection(
+            category: .tags,
+            title: SidebarCategory.tags.title,
+            isCategoryVisible: AppSettings.isSidebarCategoryVisible(.tags),
+            items: tagItems
+        ))
+
+        return sections
     }
 
     /// 按用户拖拽保存的顺序排列某个分组内的子项（底部固定入口如「连接服务器…」「所有标签…」保持在末尾）
@@ -1098,13 +1563,13 @@ final class SidebarView: NSView {
         outline.deselectAll(nil)
     }
 
-    func selectSharedRow(scrollToVisible: Bool = true) {
+    private func selectSpecialRow(kind: SidebarNode.Kind, scrollToVisible: Bool) {
         let wasRestoring = isRestoringSelection
         isRestoringSelection = true
         defer { isRestoringSelection = wasRestoring }
 
         for node in nodes {
-            for child in node.children where child.kind == .shared {
+            for child in node.children where child.kind == kind {
                 let row = outline.row(forItem: child)
                 if row >= 0 {
                     outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
@@ -1116,6 +1581,14 @@ final class SidebarView: NSView {
             }
         }
         outline.deselectAll(nil)
+    }
+
+    func selectSharedRow(scrollToVisible: Bool = true) {
+        selectSpecialRow(kind: .shared, scrollToVisible: scrollToVisible)
+    }
+
+    func selectRecentsRow(scrollToVisible: Bool = true) {
+        selectSpecialRow(kind: .recents, scrollToVisible: scrollToVisible)
     }
 
     // MARK: - 动作
@@ -1134,6 +1607,15 @@ final class SidebarView: NSView {
         if node.kind == .shared {
             selectSharedRow(scrollToVisible: false)
             onSelectShared?()
+            return
+        }
+        if node.kind == .airDrop {
+            onSelectAirDrop?()
+            return
+        }
+        if node.kind == .recents {
+            selectRecentsRow(scrollToVisible: false)
+            onSelectRecents?()
             return
         }
         open(node)
@@ -1160,6 +1642,11 @@ final class SidebarView: NSView {
         case .allTags:
             selectAllTagsRow(scrollToVisible: false)
             onSelectAllTags?()
+        case .airDrop:
+            onSelectAirDrop?()
+        case .recents:
+            selectRecentsRow(scrollToVisible: false)
+            onSelectRecents?()
         case .shared:
             selectSharedRow(scrollToVisible: false)
             onSelectShared?()
@@ -1874,7 +2361,7 @@ extension SidebarView: NSOutlineViewDataSource, NSOutlineViewDelegate {
     func outlineViewSelectionDidChange(_ notification: Notification) {
         guard !isRestoringSelection else { return }
         guard let node = selectedNode() else { return }
-        if node.kind == .allTags || node.kind == .shared { return }
+        if node.kind == .allTags || node.kind == .shared || node.kind == .airDrop || node.kind == .recents { return }
         open(node)
     }
 
@@ -1892,6 +2379,15 @@ extension SidebarView: NSOutlineViewDataSource, NSOutlineViewDelegate {
         if node.kind == .shared {
             selectSharedRow(scrollToVisible: false)
             onSelectShared?()
+            return
+        }
+        if node.kind == .airDrop {
+            onSelectAirDrop?()
+            return
+        }
+        if node.kind == .recents {
+            selectRecentsRow(scrollToVisible: false)
+            onSelectRecents?()
             return
         }
         open(node)
@@ -2726,5 +3222,28 @@ private final class SidebarFloatingDragView: NSView {
         pillView.layer?.backgroundColor = (isDark
             ? NSColor(white: 1.0, alpha: 0.14)
             : NSColor(white: 0.0, alpha: 0.08)).cgColor
+    }
+}
+
+/// 侧栏底栏极细分隔线：以当前半透明背景轻微加深呈现，避免白色刺眼发亮，浅/深色自动适配。
+private final class SidebarSubtleDividerView: NSView {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        updateColor()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateColor()
+    }
+
+    private func updateColor() {
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        layer?.backgroundColor = (isDark
+            ? NSColor.white.withAlphaComponent(0.09)
+            : NSColor.black.withAlphaComponent(0.08)).cgColor
     }
 }

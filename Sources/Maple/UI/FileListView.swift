@@ -39,10 +39,12 @@ final class FileListView: NSView {
     static var headerNameX: CGFloat { 12 }
     /// 名称列至少要留出的宽度
     static let minNameWidth: CGFloat = 108
-    /// 名称列最大宽度无限制
+    /// 名称列自动适配时持久化保存的上限（防止全屏适配后切小窗名称列过长）
+    static let autoFitMaxNameWidth: CGFloat = 420
+    /// 名称列允许的最大宽度上限（手动拖拽与宽屏动态铺满均不设硬限制）
     static let maxNameWidth: CGFloat = 10000
-    /// 最右侧列分隔线右侧预留的拖拽缓冲留白
-    static let trailingBreathingSpace: CGFloat = 28
+    /// 最右侧列分隔线右侧预留的空白区（既缓冲拖拽，也支持像 Windows 列表一样按住批量框选）
+    static let trailingBreathingSpace: CGFloat = 32
 
     /// 表头与列表行共用的列布局：名称列在左，其余列向右依次按各自独立宽度排开，
     /// 超出可视宽度时支持水平滚动。
@@ -76,6 +78,9 @@ final class FileListView: NSView {
     /// 拖拽过程中的临时列宽：先在内存里改，松手才落盘（避免每个鼠标事件都写 UserDefaults）。
     private var sessionWidths: [String: CGFloat] = [:]
     private var sessionNameWidth: CGFloat?
+    /// 仅在点击「自动适配所有列宽」后开启：宽窗口下视觉上将剩余空间临时补给名称列（不写盘）；
+    /// 一旦用户手动拖拽任意列分隔线即关闭，彻底杜绝松手后列宽回弹。
+    private var fillViewportWithName: Bool = false
 
     /// 当前生效的名称列宽。
     private var nameWidth: CGFloat { sessionNameWidth ?? AppSettings.nameColumnWidth }
@@ -110,14 +115,26 @@ final class FileListView: NSView {
         Self.selectedColumns
     }
 
-    /// 计算列布局（左对齐）：名称列与各数据列（含最右侧列）均使用各自独立的列宽，
-    /// 调整任意一列（包括最右侧列）都不会影响其他列的宽度。
+    /// 计算列布局（左对齐）：名称列与各数据列均使用各自独立的持久化宽度；
+    /// 当可视区域比所有列总宽更宽且未在手动拖拽时，临时将右侧多余宽度动态补给名称列（仅视觉铺满，不写死到配置），
+    /// 切回小窗口或分屏时自动恢复紧凑宽度。
     private func makeLayout(columns: [ListColumn]) -> ColumnLayout {
-        let nameW = max(Self.minNameWidth, nameWidth)
+        let baseNameW = min(Self.maxNameWidth, max(Self.minNameWidth, nameWidth))
+        let colWidths = columns.map { min($0.maxWidth, max($0.minWidth, width(of: $0))) }
+        let otherTotal = colWidths.reduce(0, +)
+        let available = max(0, scroll.contentView.bounds.width - Self.trailingBreathingSpace)
+
+        let nameW: CGFloat
+        if fillViewportWithName && resizeSession == nil && baseNameW + otherTotal < available {
+            nameW = min(Self.maxNameWidth, max(Self.minNameWidth, floor(available - otherTotal)))
+        } else {
+            nameW = baseNameW
+        }
+
         var x = nameW
         var entries: [(column: ListColumn, rect: NSRect)] = []
-        for column in columns {
-            let columnWidth = max(column.minWidth, width(of: column))
+        for (idx, column) in columns.enumerated() {
+            let columnWidth = colWidths[idx]
             entries.append((column, NSRect(x: x, y: 0, width: columnWidth, height: 0)))
             x += columnWidth
         }
@@ -139,7 +156,7 @@ final class FileListView: NSView {
     fileprivate func currentWidth(of target: ResizableColumn) -> CGFloat {
         switch target {
         case .name:
-            return max(Self.minNameWidth, nameWidth)
+            return columnLayout.nameRect.width > 0 ? columnLayout.nameRect.width : max(Self.minNameWidth, nameWidth)
         case .column(let column):
             return columnLayout.entries.first { $0.column == column }?.rect.width ?? max(column.minWidth, width(of: column))
         }
@@ -238,10 +255,13 @@ final class FileListView: NSView {
     private var expandedPaths: Set<String> = []
     /// 当前列布局：表头、列分隔线、行内单元格共用同一套文档坐标（列表文档左沿为 0）。
     fileprivate var columnLayout = ColumnLayout()
+    /// 实际数据列总宽度（右侧超出此宽度部分为独立空白区，不随行高亮）
+    var contentColumnsWidth: CGFloat { columnLayout.totalWidth }
 
     override func layout() {
         super.layout()
         let previous = columnLayout.entries.map { $0.column }
+        let previousTotalWidth = columnLayout.totalWidth
         let columns = visibleColumns()
         columnLayout = makeLayout(columns: columns)
         updateDocumentWidth()
@@ -250,6 +270,11 @@ final class FileListView: NSView {
         header.apply(layout: columnLayout, sort: sortField, ascending: ascending)
         dividerLayer.scrollOffsetX = offsetX
         dividerLayer.apply(layout: columnLayout)
+        if abs(columnLayout.totalWidth - previousTotalWidth) > 0.5 {
+            outline.enumerateAvailableRowViews { rowView, _ in
+                rowView.needsDisplay = true
+            }
+        }
         if previous != columns {
             // 列集合变了：让复用的单元格按新列数重排
             outline.reloadData()
@@ -370,6 +395,10 @@ final class FileListView: NSView {
                 return cell.isPointInName(point, in: self.outline)
             }
             return false
+        }
+        outline.isPointInTrailingBlank = { [weak self] point in
+            guard let self else { return false }
+            return point.x > self.columnLayout.totalWidth
         }
         outline.onToggleGroup = { [weak self] title in
             self?.onActivate?()
@@ -907,6 +936,7 @@ final class FileListView: NSView {
             item.target = self
             item.representedObject = column.rawValue
             item.state = AppSettings.visibleColumns.contains(column.rawValue) ? .on : .off
+            item.isEnabled = !column.isSharedOnly
             menu.addItem(item)
         }
 
@@ -999,6 +1029,10 @@ final class FileListView: NSView {
 
     /// 抓住一条分隔线开始拖拽。
     fileprivate func beginColumnResize(_ target: ResizableColumn, startWindowX: CGFloat) {
+        if fillViewportWithName {
+            sessionNameWidth = columnLayout.nameRect.width > 0 ? columnLayout.nameRect.width : nameWidth
+            fillViewportWithName = false
+        }
         resizeSession = (target, startWindowX, currentWidth(of: target))
     }
 
@@ -1024,10 +1058,20 @@ final class FileListView: NSView {
     }
 
     @objc private func autoFitAllColumns() {
-        sessionNameWidth = idealWidth(for: .name)
-        for col in visibleColumns() {
-            sessionWidths[col.rawValue] = idealWidth(for: .column(col))
+        let cols = visibleColumns()
+
+        // 1. 其他列严格紧凑适配到各自最长内容宽度（仅注释设防撑爆软上限，其余列完整展示不出省略号）
+        for col in cols {
+            let measured = max(col.minWidth, ceil(idealWidth(for: .column(col))))
+            let w = col.autoFitMaxWidth.map { min($0, measured) } ?? measured
+            sessionWidths[col.rawValue] = w
         }
+
+        // 2. 名称列仅持久化「最长文件名 + 留白」（受 autoFitMaxNameWidth 约束），
+        //    宽屏下的剩余空间由 makeLayout 渲染期动态补齐，切回小窗不会把其他列挤出屏幕。
+        let contentNameW = min(Self.autoFitMaxNameWidth, max(Self.minNameWidth, ceil(idealWidth(for: .name))))
+        sessionNameWidth = contentNameW
+        fillViewportWithName = true
         persistColumnWidths()
     }
 
@@ -1035,7 +1079,7 @@ final class FileListView: NSView {
         let rowCount = outline.numberOfRows
         switch target {
         case .name:
-            let font = NSFont.systemFont(ofSize: 12.5)
+            let font = NSFont.systemFont(ofSize: 13)
             var maxW = Self.minNameWidth
             let baseTextX = Self.nameIconX + iconSize + ViewLayoutMetrics.Row.textGap(for: iconSize)
             for row in 0..<rowCount {
@@ -1044,15 +1088,15 @@ final class FileListView: NSView {
                 let indent = KeyOutlineView.leftIndentOffset + (level + 1) * outline.indentationPerLevel
                 let nameW = ceil((node.item.name as NSString).size(withAttributes: [.font: font]).width)
                 let tagW = node.item.tags.isEmpty ? 0 : (TagDotsView.preferredWidth(count: node.item.tags.count) + 6)
-                let needed = indent + baseTextX + nameW + tagW + 20
+                let needed = indent + baseTextX + nameW + tagW + 24
                 if needed > maxW { maxW = needed }
             }
             return min(Self.maxNameWidth, maxW)
 
         case .column(let column):
             let headerFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
-            let cellFont = NSFont.systemFont(ofSize: 11.5)
-            let headerW = ceil((column.title as NSString).size(withAttributes: [.font: headerFont]).width) + 28
+            let cellFont = NSFont.systemFont(ofSize: 13)
+            let headerW = ceil((column.title as NSString).size(withAttributes: [.font: headerFont]).width) + 30
             var maxW = max(column.minWidth, headerW)
             for row in 0..<rowCount {
                 guard let node = outline.item(atRow: row) as? FileNode else { continue }
@@ -1072,10 +1116,10 @@ final class FileListView: NSView {
                 } else {
                     text = column.value(for: node.item)
                 }
-                let textW = ceil((text as NSString).size(withAttributes: [.font: cellFont]).width) + 20
+                let textW = ceil((text as NSString).size(withAttributes: [.font: cellFont]).width) + 24
                 if textW > maxW { maxW = textW }
             }
-            return min(column.maxWidth, maxW)
+            return column.autoFitMaxWidth.map { min($0, maxW) } ?? maxW
         }
     }
 
@@ -1128,7 +1172,7 @@ final class FileListView: NSView {
             col.maxWidth = max(100000, targetWidth)
             col.width = targetWidth
         }
-        let rowsHeight = outline.numberOfRows > 0 ? NSMaxY(outline.rect(ofRow: outline.numberOfRows - 1)) : 0
+        let rowsHeight = outline.numberOfRows > 0 ? NSMaxY(outline.rect(ofRow: outline.numberOfRows - 1)) + OverlayScrollView.bottomSafePadding : 0
         let targetHeight = max(clipSize.height, rowsHeight)
         if abs(outline.frame.width - targetWidth) > 0.5 || abs(outline.frame.height - targetHeight) > 0.5 {
             outline.setFrameSize(NSSize(width: targetWidth, height: targetHeight))
@@ -1146,6 +1190,9 @@ final class FileListView: NSView {
         dividerLayer.scrollOffsetX = offsetX
         dividerLayer.apply(layout: columnLayout)
         relayoutVisibleCells()
+        outline.enumerateAvailableRowViews { rowView, _ in
+            rowView.needsDisplay = true
+        }
         window?.invalidateCursorRects(for: dividerLayer)
     }
 
@@ -1487,7 +1534,7 @@ final class KeyTableView: NSTableView {
             if size.width < targetWidth || (targetWidth > 0 && abs(size.width - targetWidth) > 0.5) {
                 size.width = targetWidth
             }
-            let rowsHeight = numberOfRows > 0 ? NSMaxY(rect(ofRow: numberOfRows - 1)) : 0
+            let rowsHeight = numberOfRows > 0 ? NSMaxY(rect(ofRow: numberOfRows - 1)) + OverlayScrollView.bottomSafePadding : 0
             size.height = max(visibleSize.height, rowsHeight)
         }
         super.setFrameSize(size)
@@ -1550,7 +1597,6 @@ final class KeyTableView: NSTableView {
             }
             return menuProvider?(event) ?? super.menu(for: event)
         } else {
-            // 右键点在空白处：访达同款清空选中，并展示文件夹右键菜单
             deselectAll(nil)
             return menuProvider?(nil) ?? super.menu(for: event)
         }
@@ -1660,6 +1706,8 @@ final class KeyOutlineView: NSOutlineView {
     var onTriggerRename: ((Int) -> Void)?
     var urlsForRows: (([Int]) -> [URL])?
     var isPointInName: ((Int, NSPoint) -> Bool)?
+    /// 点击在最右侧列之后的预留空白区：视为真正的空白处（单击取消选中，右键弹出空白菜单，按住拖拽直接批量多选）
+    var isPointInTrailingBlank: ((NSPoint) -> Bool)?
     var onFallbackValidateDrop: ((any NSDraggingInfo) -> NSDragOperation)? {
         get { dropFallback.onValidateDrop }
         set { dropFallback.onValidateDrop = newValue }
@@ -1712,7 +1760,7 @@ final class KeyOutlineView: NSOutlineView {
             if size.width < targetWidth || (targetWidth > 0 && abs(size.width - targetWidth) > 0.5) {
                 size.width = targetWidth
             }
-            let rowsHeight = numberOfRows > 0 ? NSMaxY(rect(ofRow: numberOfRows - 1)) : 0
+            let rowsHeight = numberOfRows > 0 ? NSMaxY(rect(ofRow: numberOfRows - 1)) + OverlayScrollView.bottomSafePadding : 0
             size.height = max(visibleSize.height, rowsHeight)
         }
         super.setFrameSize(size)
@@ -1768,13 +1816,13 @@ final class KeyOutlineView: NSOutlineView {
 
         let point = convert(event.locationInWindow, from: nil)
         let row = self.row(at: point)
-        if row >= 0 {
+        let inTrailingBlank = isPointInTrailingBlank?(point) ?? false
+        if row >= 0 && !inTrailingBlank {
             if !selectedRowIndexes.contains(row) {
                 selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
             }
             return menuProvider?(event) ?? super.menu(for: event)
         } else {
-            // 右键点在空白处：访达同款清空选中，并展示文件夹右键菜单
             deselectAll(nil)
             return menuProvider?(nil) ?? super.menu(for: event)
         }
@@ -1819,14 +1867,25 @@ final class KeyOutlineView: NSOutlineView {
             return
         }
 
-        // 双击或多击：交由 doubleAction 打开文件
-        if event.clickCount >= 2 {
+        let inTrailingBlank = isPointInTrailingBlank?(point) ?? false
+
+        // 双击或多击（非右侧预留空白区）：交由 doubleAction 打开文件
+        if event.clickCount >= 2 && !inTrailingBlank {
             super.mouseDown(with: event)
             return
         }
 
         window?.makeFirstResponder(self)
         NSCursor.arrow.set()
+
+        // 点击最右侧预留空白区：无论当前行是否已选中，均视为真正的空白处（取消选中 / 按住上下拖批量多选）
+        if inTrailingBlank {
+            BlankAreaMarqueeSelector.track(in: self, startEvent: event) { [weak self] r in
+                guard let self else { return false }
+                return !(self.item(atRow: r) is FileListView.GroupNode)
+            }
+            return
+        }
 
         // 点击分组标题行：收起/展开该分组；点击空白处：支持按住上拉/下拉无框多选
         if isGroup {
@@ -2195,7 +2254,6 @@ private final class ColumnDividerLayer: NSView {
         guard let owner else { return }
         // 设备像素级 1px 发丝线：整数设备像素对齐，任何屏幕都清晰不糊。
         let scale = (window?.screen?.backingScaleFactor) ?? 1
-        let lineW = 1.0 / scale
         let offsetX = owner.scrollOffsetX
 
         NSGraphicsContext.current?.saveGraphicsState()
@@ -2220,20 +2278,15 @@ private final class ColumnDividerLayer: NSView {
         for div in owner.dividers() {
             let viewX = div.x - offsetX
             guard viewX >= -4 && viewX <= bounds.width + 4 else { continue }
-            let x = (viewX * scale).rounded() / scale
-            let isActive = (isDraggingDivider && activeDividerTarget == div.target)
-            let isHovered = (!isDraggingDivider && hoveredDividerTarget == div.target)
-
-            if isActive {
-                NSColor.controlAccentColor.withAlphaComponent(0.85).setFill()
-                NSRect(x: x - 0.5, y: 0, width: max(1.5, lineW * 2), height: bounds.height).fill()
-            } else if isHovered {
-                NSColor.controlAccentColor.withAlphaComponent(0.55).setFill()
-                NSRect(x: x - 0.5, y: 0, width: max(1.5, lineW * 2), height: bounds.height).fill()
+            let state: ColumnDividerStyle.State
+            if isDraggingDivider && activeDividerTarget == div.target {
+                state = .dragging
+            } else if !isDraggingDivider && hoveredDividerTarget == div.target {
+                state = .hovered
             } else {
-                NSColor.separatorColor.setFill()
-                NSRect(x: x, y: 0, width: lineW, height: bounds.height).fill()
+                state = .normal
             }
+            ColumnDividerStyle.drawVerticalLine(atX: viewX, height: bounds.height, scale: scale, state: state)
         }
         NSGraphicsContext.current?.restoreGraphicsState()
     }

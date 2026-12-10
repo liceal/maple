@@ -173,6 +173,11 @@ final class ColumnBrowserView: NSView {
                              height: height)
 
         updateDividers(height: height)
+        scroll.reflectScrolledClipView(scroll.contentView)
+        (scroll.horizontalScroller as? OverlayScroller)?.syncKnobGeometry()
+        for column in columns {
+            column.syncScroller()
+        }
     }
 
     private func updateDividers(height: CGFloat) {
@@ -1057,10 +1062,9 @@ final class BrowserColumn: NSView, NSTableViewDataSource, NSTableViewDelegate {
         dropHighlightView.isHidden = true
         addSubview(dropHighlightView)
 
-        let verticalInset: CGFloat = 5.0
         NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: topAnchor, constant: verticalInset),
-            scroll.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -verticalInset),
+            scroll.topAnchor.constraint(equalTo: topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -1),
 
@@ -1069,6 +1073,13 @@ final class BrowserColumn: NSView, NSTableViewDataSource, NSTableViewDelegate {
             dropHighlightView.leadingAnchor.constraint(equalTo: leadingAnchor),
             dropHighlightView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -1)
         ])
+    }
+
+    /// 同步内部 OverlayScrollView 竖向滚动条滑块尺寸与显隐（列宽/高度变化或数据重载后调用）。
+    func syncScroller() {
+        scroll.tile()
+        scroll.reflectScrolledClipView(scroll.contentView)
+        (scroll.verticalScroller as? OverlayScroller)?.syncKnobGeometry()
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -1093,6 +1104,7 @@ final class BrowserColumn: NSView, NSTableViewDataSource, NSTableViewDelegate {
         if let column = table.tableColumns.first {
             column.width = max(40, scroll.contentSize.width)
         }
+        syncScroller()
     }
 
     func deselectAll() {
@@ -1152,6 +1164,10 @@ final class BrowserColumn: NSView, NSTableViewDataSource, NSTableViewDelegate {
         isReloading = true
         rebuildRows()
         table.reloadData()
+        syncScroller()
+        DispatchQueue.main.async { [weak self] in
+            self?.syncScroller()
+        }
         if !previousURLs.isEmpty {
             let paths = Set(previousURLs.map { $0.standardizedFileURL.path })
             let indices = rows.enumerated().compactMap { idx, row -> Int? in
@@ -1182,6 +1198,10 @@ final class BrowserColumn: NSView, NSTableViewDataSource, NSTableViewDelegate {
         collapseState.prune(keeping: sections)
         rebuildRows()
         table.reloadData()
+        syncScroller()
+        DispatchQueue.main.async { [weak self] in
+            self?.syncScroller()
+        }
 
         if let keep, let index = rowIndex(for: keep) {
             table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
@@ -2308,6 +2328,8 @@ final class ColumnDividerView: NSView {
 
     private var dragStartOrigin: NSPoint = .zero
     private var trackingArea: NSTrackingArea?
+    private var isHovered: Bool = false
+    private var isDragging: Bool = false
 
     override var isFlipped: Bool { true }
 
@@ -2318,6 +2340,13 @@ final class ColumnDividerView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    override func draw(_ dirtyRect: NSRect) {
+        guard isDragging || isHovered else { return }
+        let scale = window?.screen?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        let state: ColumnDividerStyle.State = isDragging ? .dragging : .hovered
+        ColumnDividerStyle.drawVerticalLine(atX: bounds.midX, height: bounds.height, scale: scale, state: state)
+    }
+
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let trackingArea { removeTrackingArea(trackingArea) }
@@ -2327,6 +2356,17 @@ final class ColumnDividerView: NSView {
                                   userInfo: nil)
         addTrackingArea(area)
         self.trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        NSCursor.resizeLeftRight.set()
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        needsDisplay = true
     }
 
     override func cursorUpdate(with event: NSEvent) {
@@ -2343,6 +2383,8 @@ final class ColumnDividerView: NSView {
             onDoubleClick?()
             return
         }
+        isDragging = true
+        needsDisplay = true
         dragStartOrigin = event.locationInWindow
         onDragBegan?()
     }
@@ -2355,6 +2397,8 @@ final class ColumnDividerView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        isDragging = false
+        needsDisplay = true
         onDragEnded?()
     }
 }

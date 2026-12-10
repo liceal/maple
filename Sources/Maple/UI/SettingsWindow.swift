@@ -58,6 +58,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTableViewDat
     private let indexSizeLabel = NSTextField(labelWithString: "")
     private let rebuildIndexButton = NSButton()
     private let revealCacheButton = NSButton()
+    private var sidebarPanelScrollView: OverlayScrollView?
+    private var sidebarPanelStack: NSStackView?
+    private var isUpdatingSidebarPanel = false
 
     // MARK: - 分类列表定义
     struct CategoryItem {
@@ -70,6 +73,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTableViewDat
     private var categories: [CategoryItem] {
         [
             CategoryItem(id: "general", title: "常规".localized, iconName: "macwindow.on.rectangle", iconColor: .systemBlue),
+            CategoryItem(id: "sidebar", title: "边栏".localized, iconName: "sidebar.left", iconColor: .systemTeal),
             CategoryItem(id: "habits", title: "使用习惯".localized, iconName: "gearshape", iconColor: .systemGray),
             CategoryItem(id: "permissions", title: "权限".localized, iconName: "checkmark.shield.fill", iconColor: .systemGreen),
             CategoryItem(id: "search", title: "搜索".localized, iconName: "magnifyingglass", iconColor: .systemOrange),
@@ -151,6 +155,17 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTableViewDat
         }
         NotificationCenter.default.addObserver(forName: .defaultFileManagerDidChange, object: nil, queue: .main) { [weak self] _ in
             self?.updateDefaultManagerStatus()
+        }
+        for name in [Notification.Name.sidebarItemsVisibilityDidChange, .favoritesDidChange, .tagsDidChange] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.refreshSidebarPanelIfNeeded()
+            }
+        }
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
+            wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.refreshSidebarPanelIfNeeded()
+            }
         }
     }
 
@@ -343,6 +358,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTableViewDat
         switch id {
         case "general":
             return buildGeneralPanelView()
+        case "sidebar":
+            return buildSidebarPanelView()
         case "habits":
             return buildHabitsPanelView()
         case "permissions":
@@ -571,6 +588,201 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTableViewDat
         ])
 
         return scroll
+    }
+
+    // MARK: - 1b. 边栏面板
+
+    private func buildSidebarPanelView() -> NSView {
+        final class FlippedSidebarDocView: NSView {
+            override var isFlipped: Bool { true }
+        }
+
+        let scroll = OverlayScrollView()
+        scroll.scrollerTone = .sidebar
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = false
+        scroll.drawsBackground = false
+        scroll.borderType = .noBorder
+        self.sidebarPanelScrollView = scroll
+
+        let content = FlippedSidebarDocView()
+        content.translatesAutoresizingMaskIntoConstraints = false
+        scroll.documentView = content
+
+        let stack = NSStackView()
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 14
+        content.addSubview(stack)
+        self.sidebarPanelStack = stack
+
+        NSLayoutConstraint.activate([
+            content.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 18),
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
+            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20)
+        ])
+
+        populateSidebarPanelStack()
+        return scroll
+    }
+
+    private func refreshSidebarPanelIfNeeded() {
+        guard !isUpdatingSidebarPanel, sidebarPanelStack != nil else { return }
+        populateSidebarPanelStack()
+    }
+
+    private func populateSidebarPanelStack() {
+        guard let stack = sidebarPanelStack else { return }
+        let savedOrigin = sidebarPanelScrollView?.contentView.bounds.origin
+
+        for view in stack.arrangedSubviews {
+            stack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+
+        // 顶部说明 + 全部显示按钮
+        let headerRow = NSView()
+        headerRow.translatesAutoresizingMaskIntoConstraints = false
+
+        let hintLabel = NSTextField(labelWithString: "勾选要在左侧边栏中显示的分组与项目，也可在边栏中右键单项选择「从边栏中移除」。".localized)
+        hintLabel.translatesAutoresizingMaskIntoConstraints = false
+        hintLabel.font = .systemFont(ofSize: 12)
+        hintLabel.textColor = .secondaryLabelColor
+        hintLabel.lineBreakMode = .byWordWrapping
+        hintLabel.maximumNumberOfLines = 2
+        hintLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let restoreBtn = NSButton(title: "全部显示".localized, target: self, action: #selector(restoreAllSidebarItemsClicked))
+        restoreBtn.translatesAutoresizingMaskIntoConstraints = false
+        restoreBtn.bezelStyle = .rounded
+        restoreBtn.controlSize = .small
+        restoreBtn.font = .systemFont(ofSize: 11.5)
+        restoreBtn.setContentHuggingPriority(.required, for: .horizontal)
+        restoreBtn.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        headerRow.addSubview(hintLabel)
+        headerRow.addSubview(restoreBtn)
+        stack.addArrangedSubview(headerRow)
+
+        NSLayoutConstraint.activate([
+            headerRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            hintLabel.leadingAnchor.constraint(equalTo: headerRow.leadingAnchor),
+            hintLabel.topAnchor.constraint(equalTo: headerRow.topAnchor),
+            hintLabel.bottomAnchor.constraint(equalTo: headerRow.bottomAnchor),
+            hintLabel.trailingAnchor.constraint(lessThanOrEqualTo: restoreBtn.leadingAnchor, constant: -12),
+            restoreBtn.trailingAnchor.constraint(equalTo: headerRow.trailingAnchor),
+            restoreBtn.centerYAnchor.constraint(equalTo: headerRow.centerYAnchor)
+        ])
+
+        let sections = SidebarView.configurableSidebarSections()
+        for (idx, section) in sections.enumerated() {
+            if idx > 0 {
+                let divider = NSView()
+                divider.translatesAutoresizingMaskIntoConstraints = false
+                divider.wantsLayer = true
+                divider.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.25).cgColor
+                stack.addArrangedSubview(divider)
+                NSLayoutConstraint.activate([
+                    divider.heightAnchor.constraint(equalToConstant: 1),
+                    divider.widthAnchor.constraint(equalTo: stack.widthAnchor)
+                ])
+            }
+
+            let groupStack = NSStackView()
+            groupStack.translatesAutoresizingMaskIntoConstraints = false
+            groupStack.orientation = .vertical
+            groupStack.alignment = .leading
+            groupStack.spacing = 4
+
+            // 分组标题行（左侧带分组总开关复选框）
+            let groupRow = SidebarCheckRowView(
+                title: section.title,
+                icon: nil,
+                dotColor: nil,
+                isChecked: section.isCategoryVisible,
+                isGroupHeader: true
+            ) { [weak self] checked in
+                guard let self else { return }
+                self.isUpdatingSidebarPanel = true
+                if AppSettings.isSidebarCategoryVisible(section.category) != checked {
+                    AppSettings.toggleSidebarCategory(section.category)
+                }
+                self.isUpdatingSidebarPanel = false
+                self.populateSidebarPanelStack()
+            }
+            groupStack.addArrangedSubview(groupRow)
+            groupRow.widthAnchor.constraint(equalTo: groupStack.widthAnchor).isActive = true
+
+            for item in section.items {
+                let itemRow = SidebarCheckRowView(
+                    title: item.title,
+                    icon: item.icon,
+                    dotColor: item.dotColor,
+                    isChecked: section.isCategoryVisible && item.isVisible,
+                    isGroupHeader: false
+                ) { [weak self] checked in
+                    guard let self else { return }
+                    self.isUpdatingSidebarPanel = true
+                    if checked && !AppSettings.isSidebarCategoryVisible(item.category) {
+                        AppSettings.toggleSidebarCategory(item.category)
+                    }
+                    if item.isTag {
+                        if checked {
+                            Tags.showTagInSidebar(named: item.itemId)
+                        } else {
+                            Tags.hideTagFromSidebar(named: item.itemId)
+                        }
+                    } else if let defaultURL = item.defaultFavoriteURL {
+                        if checked {
+                            if !AppSettings.isFavorite(defaultURL) {
+                                AppSettings.toggleFavorite(defaultURL)
+                            }
+                            AppSettings.setSidebarItemVisible(true, id: item.itemId, in: .favorites)
+                        } else {
+                            AppSettings.setSidebarItemVisible(false, id: item.itemId, in: .favorites)
+                        }
+                    } else {
+                        AppSettings.setSidebarItemVisible(checked, id: item.itemId, in: item.category)
+                    }
+                    self.isUpdatingSidebarPanel = false
+                    self.populateSidebarPanelStack()
+                }
+                itemRow.alphaValue = section.isCategoryVisible ? 1.0 : 0.5
+                groupStack.addArrangedSubview(itemRow)
+                itemRow.widthAnchor.constraint(equalTo: groupStack.widthAnchor).isActive = true
+            }
+
+            stack.addArrangedSubview(groupStack)
+            groupStack.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+
+        if let savedOrigin, let clipView = sidebarPanelScrollView?.contentView {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let scroll = self.sidebarPanelScrollView else { return }
+                let docHeight = scroll.documentView?.bounds.height ?? 0
+                let clipHeight = clipView.bounds.height
+                let maxY = max(0, docHeight - clipHeight)
+                let clamped = NSPoint(x: savedOrigin.x, y: min(max(0, savedOrigin.y), maxY))
+                clipView.scroll(to: clamped)
+                scroll.reflectScrolledClipView(clipView)
+            }
+        }
+    }
+
+    @objc private func restoreAllSidebarItemsClicked() {
+        isUpdatingSidebarPanel = true
+        for url in AppSettings.defaultFavoriteURLs() where !AppSettings.isFavorite(url) {
+            AppSettings.toggleFavorite(url)
+        }
+        for tag in Tags.allSystemTags where !Tags.isTagInSidebar(named: tag.name) {
+            Tags.showTagInSidebar(named: tag.name)
+        }
+        AppSettings.showAllSidebarItems()
+        isUpdatingSidebarPanel = false
+        populateSidebarPanelStack()
     }
 
     // MARK: - 2. 权限面板
@@ -1858,5 +2070,89 @@ private final class PermissionItemRow: NSView {
 
     @objc private func buttonClicked() {
         onAction?(target)
+    }
+}
+
+/// 设置「边栏」面板中的单项勾选行（左侧复选框 + 图标/色点 + 标题）。
+private final class SidebarCheckRowView: NSView {
+    private let checkbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    private let onToggle: (Bool) -> Void
+
+    init(title: String, icon: NSImage?, dotColor: NSColor?, isChecked: Bool, isGroupHeader: Bool, onToggle: @escaping (Bool) -> Void) {
+        self.onToggle = onToggle
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+
+        checkbox.translatesAutoresizingMaskIntoConstraints = false
+        checkbox.state = isChecked ? .on : .off
+        checkbox.target = self
+        checkbox.action = #selector(checkboxChanged)
+        addSubview(checkbox)
+
+        var leadingAnchorRef = checkbox.trailingAnchor
+        var leadingSpacing: CGFloat = 6
+
+        if let dotColor {
+            let dot = NSView()
+            dot.translatesAutoresizingMaskIntoConstraints = false
+            dot.wantsLayer = true
+            dot.layer?.cornerRadius = 5
+            dot.layer?.backgroundColor = dotColor.cgColor
+            addSubview(dot)
+            NSLayoutConstraint.activate([
+                dot.leadingAnchor.constraint(equalTo: leadingAnchorRef, constant: leadingSpacing),
+                dot.centerYAnchor.constraint(equalTo: centerYAnchor),
+                dot.widthAnchor.constraint(equalToConstant: 10),
+                dot.heightAnchor.constraint(equalToConstant: 10)
+            ])
+            leadingAnchorRef = dot.trailingAnchor
+            leadingSpacing = 8
+        } else if let icon {
+            let imgView = NSImageView()
+            imgView.translatesAutoresizingMaskIntoConstraints = false
+            imgView.image = icon
+            imgView.imageScaling = .scaleProportionallyDown
+            addSubview(imgView)
+            NSLayoutConstraint.activate([
+                imgView.leadingAnchor.constraint(equalTo: leadingAnchorRef, constant: leadingSpacing),
+                imgView.centerYAnchor.constraint(equalTo: centerYAnchor),
+                imgView.widthAnchor.constraint(equalToConstant: 16),
+                imgView.heightAnchor.constraint(equalToConstant: 16)
+            ])
+            leadingAnchorRef = imgView.trailingAnchor
+            leadingSpacing = 7
+        }
+
+        let label = NSTextField(labelWithString: title)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.font = isGroupHeader ? .systemFont(ofSize: 13, weight: .semibold) : .systemFont(ofSize: 12.5)
+        label.textColor = isGroupHeader ? .labelColor : .labelColor
+        label.lineBreakMode = .byTruncatingTail
+        addSubview(label)
+
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: isGroupHeader ? 26 : 24),
+            checkbox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: isGroupHeader ? 0 : 14),
+            checkbox.centerYAnchor.constraint(equalTo: centerYAnchor),
+            label.leadingAnchor.constraint(equalTo: leadingAnchorRef, constant: leadingSpacing),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor)
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func checkboxChanged() {
+        onToggle(checkbox.state == .on)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let loc = convert(event.locationInWindow, from: nil)
+        if bounds.contains(loc) && !checkbox.frame.contains(loc) {
+            checkbox.state = (checkbox.state == .on) ? .off : .on
+            onToggle(checkbox.state == .on)
+            return
+        }
+        super.mouseUp(with: event)
     }
 }

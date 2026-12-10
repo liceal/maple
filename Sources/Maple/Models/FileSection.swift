@@ -2,23 +2,46 @@ import AppKit
 import UniformTypeIdentifiers
 
 /// 列表视图可显示的列（名称列恒显，不在这里）。
-/// 顺序即表头里从左到右的排列顺序。
+/// 顺序与系统列表表头菜单保持一致。
 enum ListColumn: String, CaseIterable {
-    case path, created, modified, size, kind, owner, group, duration
+    case modified
+    case created
+    case lastOpened
+    case dateAdded
+    case size
+    case kind
+    case lastModifiedBy
+    case sharedBy
+    case version
+    case comments
+    case tags
 
-    /// 内置默认列（与访达一致：修改日期 / 大小 / 种类）。
+    /// 内置默认列（修改日期 / 大小 / 种类）。
     static let builtInDefaults = ["modified", "size", "kind"]
+
+    /// 是否仅在共享目录中可用（普通本地目录中在表头右键菜单里置灰）。
+    var isSharedOnly: Bool {
+        switch self {
+        case .lastModifiedBy, .sharedBy:
+            return true
+        default:
+            return false
+        }
+    }
 
     var title: String {
         switch self {
-        case .path: return "位置".localized
-        case .created: return "创建日期".localized
         case .modified: return "修改日期".localized
+        case .created: return "创建日期".localized
+        case .lastOpened: return "上次打开日期".localized
+        case .dateAdded: return "添加日期".localized
         case .size: return "大小".localized
         case .kind: return "种类".localized
-        case .owner: return "所有者".localized
-        case .group: return "群组".localized
-        case .duration: return "持续时间".localized
+        case .lastModifiedBy: return "上次修改者".localized
+        case .sharedBy: return "共享者".localized
+        case .version: return "版本".localized
+        case .comments: return "注释".localized
+        case .tags: return "标签".localized
         }
     }
 
@@ -33,55 +56,63 @@ enum ListColumn: String, CaseIterable {
     /// 内置默认列宽。
     var defaultWidth: CGFloat {
         switch self {
-        case .path: return 180
-        case .created, .modified: return 132
+        case .modified, .created, .lastOpened, .dateAdded: return 132
         case .size: return 72
         case .kind: return 84
-        case .owner, .group: return 110
-        case .duration: return 96
+        case .lastModifiedBy, .sharedBy: return 110
+        case .version: return 80
+        case .comments: return 140
+        case .tags: return 110
         }
     }
 
     /// 拖拽改宽时该列允许的最小宽度：再窄内容就看不完整了。
     var minWidth: CGFloat {
         switch self {
-        case .path: return 100
-        case .created, .modified: return 104
+        case .modified, .created, .lastOpened, .dateAdded: return 104
         case .size: return 56
         case .kind: return 68
-        case .owner, .group: return 84
-        case .duration: return 78
+        case .lastModifiedBy, .sharedBy: return 84
+        case .version: return 64
+        case .comments: return 84
+        case .tags: return 72
         }
     }
 
-    /// 拖拽改宽时该列允许的最大宽度（无上限限制）。
-    var maxWidth: CGFloat {
-        10000
+    /// 拖拽改宽不设硬上限（只保留最小宽度防压扁）。
+    var maxWidth: CGFloat { 10000 }
+
+    /// 自动适配列宽时的软上限：仅对用户自由输入的「注释」防撑爆，其余列完整显示最长内容绝不截断。
+    var autoFitMaxWidth: CGFloat? {
+        switch self {
+        case .comments: return 480
+        default: return nil
+        }
     }
 
     /// 该列对应的排序字段（没有对应关系时返回 nil）。
     var sortField: SortField? {
         switch self {
-        case .created: return .created
         case .modified: return .modified
+        case .created: return .created
+        case .lastOpened: return .lastOpened
+        case .dateAdded: return .dateAdded
         case .size: return .size
         case .kind: return .kind
-        default: return nil
+        case .version: return .version
+        case .comments: return .comments
+        case .tags: return .tags
+        case .lastModifiedBy, .sharedBy: return nil
         }
     }
 
     /// 取出这一列在某个文件上的值。
     func value(for item: FileItem) -> String {
         switch self {
-        case .path:
-            let home = FileManager.default.homeDirectoryForCurrentUser.path
-            var p = item.url.deletingLastPathComponent().path
-            if p.hasPrefix(home) {
-                p = "~" + p.dropFirst(home.count)
-            }
-            return p
-        case .created: return Format.date(item.created)
         case .modified: return Format.date(item.modified)
+        case .created: return Format.date(item.created)
+        case .lastOpened: return item.lastOpened.map { Format.date($0) } ?? "--"
+        case .dateAdded: return item.dateAdded.map { Format.date($0) } ?? "--"
         case .size:
             if item.isNavigable {
                 if AppSettings.calculateFolderSizes, let s = BundleSizeCache.shared.size(for: item.url) {
@@ -100,15 +131,21 @@ enum ListColumn: String, CaseIterable {
             }
             return Format.bytes(item.size)
         case .kind: return item.kind
-        case .owner: return FileDetails.ownerAndGroup(of: item.url).owner
-        case .group: return FileDetails.ownerAndGroup(of: item.url).group
-        case .duration: return Format.duration(item.modified, since: item.created)
+        case .lastModifiedBy, .sharedBy: return "--"
+        case .version:
+            let v = FileDetails.version(of: item.url, isPackage: item.isPackage)
+            return v.isEmpty ? "--" : v
+        case .comments:
+            let c = FileDetails.finderComment(of: item.url)
+            return c.isEmpty ? "--" : c
+        case .tags:
+            return item.tags.isEmpty ? "--" : item.tags.joined(separator: "、")
         }
     }
 }
 
 enum SortField: String, CaseIterable {
-    case name, kind, size, modified, created
+    case name, kind, size, modified, created, lastOpened, dateAdded, version, comments, tags
 
     var title: String {
         switch self {
@@ -117,6 +154,11 @@ enum SortField: String, CaseIterable {
         case .size: return "大小".localized
         case .modified: return "修改日期".localized
         case .created: return "创建日期".localized
+        case .lastOpened: return "上次打开日期".localized
+        case .dateAdded: return "添加日期".localized
+        case .version: return "版本".localized
+        case .comments: return "注释".localized
+        case .tags: return "标签".localized
         }
     }
 }
@@ -174,8 +216,15 @@ enum FileOrganizer {
                          ascending: Bool,
                          group: GroupMode) -> [FileSection] {
         let sorted = items.sorted { lhs, rhs in
-            let result = compare(lhs, rhs, by: sort)
-            return ascending ? result : !result
+            let primary = comparePrimary(lhs, rhs, by: sort)
+            if primary != .orderedSame {
+                return ascending ? (primary == .orderedAscending) : (primary == .orderedDescending)
+            }
+            let nameCmp = lhs.name.localizedStandardCompare(rhs.name)
+            if nameCmp != .orderedSame {
+                return nameCmp == .orderedAscending
+            }
+            return lhs.url.path < rhs.url.path
         }
 
         guard group != .none else {
@@ -210,27 +259,48 @@ enum FileOrganizer {
 
     // MARK: - 比较
 
-    private static func compare(_ lhs: FileItem, _ rhs: FileItem, by field: SortField) -> Bool {
-        // 目录优先
-        if lhs.isNavigable != rhs.isNavigable { return lhs.isNavigable }
-
+    private static func comparePrimary(_ lhs: FileItem, _ rhs: FileItem, by field: SortField) -> ComparisonResult {
         switch field {
         case .name:
-            return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+            return lhs.name.localizedStandardCompare(rhs.name)
         case .kind:
-            if lhs.kind != rhs.kind {
-                return lhs.kind.localizedStandardCompare(rhs.kind) == .orderedAscending
-            }
-            return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+            return lhs.kind.localizedStandardCompare(rhs.kind)
         case .size:
-            if lhs.size != rhs.size { return lhs.size < rhs.size }
-            return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+            if lhs.size < rhs.size { return .orderedAscending }
+            if lhs.size > rhs.size { return .orderedDescending }
+            return .orderedSame
         case .modified:
-            if lhs.modified != rhs.modified { return lhs.modified < rhs.modified }
-            return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+            if lhs.modified < rhs.modified { return .orderedAscending }
+            if lhs.modified > rhs.modified { return .orderedDescending }
+            return .orderedSame
         case .created:
-            if lhs.created != rhs.created { return lhs.created < rhs.created }
-            return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+            if lhs.created < rhs.created { return .orderedAscending }
+            if lhs.created > rhs.created { return .orderedDescending }
+            return .orderedSame
+        case .lastOpened:
+            let l = lhs.lastOpened ?? .distantPast
+            let r = rhs.lastOpened ?? .distantPast
+            if l < r { return .orderedAscending }
+            if l > r { return .orderedDescending }
+            return .orderedSame
+        case .dateAdded:
+            let l = lhs.dateAdded ?? .distantPast
+            let r = rhs.dateAdded ?? .distantPast
+            if l < r { return .orderedAscending }
+            if l > r { return .orderedDescending }
+            return .orderedSame
+        case .version:
+            let l = FileDetails.version(of: lhs.url, isPackage: lhs.isPackage)
+            let r = FileDetails.version(of: rhs.url, isPackage: rhs.isPackage)
+            return l.localizedStandardCompare(r)
+        case .comments:
+            let l = FileDetails.finderComment(of: lhs.url)
+            let r = FileDetails.finderComment(of: rhs.url)
+            return l.localizedStandardCompare(r)
+        case .tags:
+            let l = lhs.tags.joined(separator: "、")
+            let r = rhs.tags.joined(separator: "、")
+            return l.localizedStandardCompare(r)
         }
     }
 

@@ -1,4 +1,5 @@
 import AppKit
+import Quartz
 import UniformTypeIdentifiers
 
 protocol PaneViewDelegate: AnyObject {
@@ -7,6 +8,7 @@ protocol PaneViewDelegate: AnyObject {
     func pane(_ pane: PaneView, didChangeViewMode mode: ViewMode)
     func pane(_ pane: PaneView, didChangeGroupMode mode: GroupMode)
     func paneDidRequestQuickLook(_ pane: PaneView)
+    func paneDidChangeSelection(_ pane: PaneView)
     func paneCanOpenInOtherPane(_ pane: PaneView) -> Bool
     func pane(_ pane: PaneView, openInOtherPane url: URL)
     /// 个人收藏内容发生变化（侧栏需要刷新）。
@@ -187,6 +189,8 @@ final class PaneView: NSView, NSMenuDelegate {
     /// iCloud「共享」虚拟视图：实时列出所有 iCloud 协作共享项目。
     private let sharedSearch = SharedFilesSearch()
     private(set) var isSharedView: Bool = false
+    private let recentsSearch = RecentFilesSearch()
+    private(set) var isRecentsView: Bool = false
     /// 是否处于被清空未选中状态（例如所选标签被删除）
     private(set) var isCleared: Bool = false
     private var tagPopover: NSPopover?
@@ -322,7 +326,7 @@ final class PaneView: NSView, NSMenuDelegate {
     private func loadSettings() {
         sortField = SortField(rawValue: AppSettings.sortField) ?? .name
         ascending = AppSettings.sortAscending
-        groupMode = GroupMode.fromStored(AppSettings.groupMode)
+        restoreGroupModeForCurrentScope()
         viewMode = ViewMode(rawValue: AppSettings.viewMode) ?? .icons
     }
 
@@ -817,13 +821,14 @@ final class PaneView: NSView, NSMenuDelegate {
         // 历史由 refreshPathBar → applyPathBarLocation 统一记录，这里只负责切换目录
         if !recordHistory { suppressHistory = true }
         currentURL = target
+        restoreGroupModeForCurrentScope()
         reload()
         delegate?.pane(_:self, didNavigateTo: target)
         if !recordHistory { suppressHistory = false }
     }
 
     func reload() {
-        if isSharedView {
+        if isSharedView || isRecentsView {
             return
         }
         if isCleared {
@@ -926,6 +931,10 @@ final class PaneView: NSView, NSMenuDelegate {
     /// 列表与图标模式下就是窗格所在目录。
     private func refreshPathBar() {
         defer { syncActiveTabState() }
+        if isRecentsView {
+            pathBar.setBadge(title: "最近使用".localized, color: SidebarCategory.favorites.iconTintColor)
+            return
+        }
         if isSharedView {
             pathBar.setBadge(title: "共享".localized, color: SidebarCategory.icloud.iconTintColor)
             return
@@ -1091,6 +1100,7 @@ final class PaneView: NSView, NSMenuDelegate {
         leaveTagMode()
         isCleared = false
         isSharedView = true
+        restoreGroupModeForCurrentScope()
         activate()
         items = []
         emptyLabel.stringValue = "正在查找共享项目…".localized
@@ -1118,9 +1128,43 @@ final class PaneView: NSView, NSMenuDelegate {
         emptyLabel.isHidden = true
     }
 
+    /// 侧栏点击「最近使用」：实时列出最近打开/使用过的文件。
+    func showRecents() {
+        leaveTagMode()
+        isCleared = false
+        isRecentsView = true
+        restoreGroupModeForCurrentScope()
+        activate()
+        items = []
+        emptyLabel.stringValue = "正在查找最近使用的项目…".localized
+        emptyLabel.isHidden = false
+        applyOrganization()
+        refreshPathBar()
+        updateNavigationButtons()
+        updateStatus()
+        recentsSearch.start { [weak self] found in
+            guard let self, self.isRecentsView else { return }
+            self.items = found
+            self.emptyLabel.stringValue = "没有最近使用的项目".localized
+            self.emptyLabel.isHidden = !self.items.isEmpty
+            self.applyOrganization()
+            self.updateStatus()
+        }
+    }
+
+    private func leaveRecentsMode() {
+        guard isRecentsView else { return }
+        recentsSearch.stop()
+        isRecentsView = false
+        pathBar.clearBadge()
+        emptyLabel.stringValue = "文件夹为空".localized
+        emptyLabel.isHidden = true
+    }
+
     /// 离开标签视图：恢复进入前的显示方式，地址栏回到真实目录。
     private func leaveTagMode() {
         leaveSharedMode()
+        leaveRecentsMode()
         isCleared = false
         guard tagName != nil || isAllTagsMode else { return }
         tagSearch.cancel()
@@ -1409,6 +1453,7 @@ final class PaneView: NSView, NSMenuDelegate {
         updateStatus()
         activate()
         updatePreviewContent()
+        delegate?.paneDidChangeSelection(self)
     }
 
     // MARK: - 预览模式控制
@@ -1493,7 +1538,7 @@ final class PaneView: NSView, NSMenuDelegate {
 
     private func snapshotCurrentStateIntoActiveTab() {
         guard tabs.indices.contains(activeTabIndex) else { return }
-        let baseURL = (viewMode == .columns && !isTagView && !isSharedView)
+        let baseURL = (viewMode == .columns && !isTagView && !isSharedView && !isRecentsView)
             ? columnView.displayURL.standardizedFileURL
             : currentURL.standardizedFileURL
         tabs[activeTabIndex].url = baseURL
@@ -1501,7 +1546,8 @@ final class PaneView: NSView, NSMenuDelegate {
             for: baseURL,
             tagName: tagName,
             isAllTagsMode: isAllTagsMode,
-            isSharedView: isSharedView
+            isSharedView: isSharedView,
+            isRecentsView: isRecentsView
         )
         tabs[activeTabIndex].backStack = backStack
         tabs[activeTabIndex].forwardStack = forwardStack
@@ -1509,6 +1555,7 @@ final class PaneView: NSView, NSMenuDelegate {
         tabs[activeTabIndex].tagName = tagName
         tabs[activeTabIndex].isAllTagsMode = isAllTagsMode
         tabs[activeTabIndex].isSharedView = isSharedView
+        tabs[activeTabIndex].isRecentsView = isRecentsView
     }
 
     private func syncActiveTabState() {
@@ -1529,7 +1576,9 @@ final class PaneView: NSView, NSMenuDelegate {
         forwardStack = tab.forwardStack
         displayedLocation = tab.displayedLocation
 
-        if tab.isSharedView {
+        if tab.isRecentsView {
+            showRecents()
+        } else if tab.isSharedView {
             showShared()
         } else if tab.isAllTagsMode {
             showAllTags(selecting: tab.tagName)
@@ -1539,6 +1588,7 @@ final class PaneView: NSView, NSMenuDelegate {
             leaveTagMode()
             suppressHistory = true
             currentURL = tab.url
+            restoreGroupModeForCurrentScope()
             reload()
             suppressHistory = false
             delegate?.pane(self, didNavigateTo: currentURL)
@@ -1704,6 +1754,7 @@ final class PaneView: NSView, NSMenuDelegate {
     /// 顶部工具栏标题用的文件夹名（分栏模式下取当前显示位置）。
     var displayedFolderName: String {
         if isCleared { return "" }
+        if isRecentsView { return "最近使用".localized }
         if isSharedView { return "共享".localized }
         let base = viewMode == .columns ? columnView.displayURL : currentURL
         if let tagName { return tagName }
@@ -1712,9 +1763,9 @@ final class PaneView: NSView, NSMenuDelegate {
     }
 
     /// 是否还有可后退的位置（工具栏箭头用；标签视图、所有标签视图与共享视图无地址位置，不提供前进后退）。
-    var canGoBack: Bool { !isTagView && !isSharedView && !isCleared && !backStack.isEmpty }
+    var canGoBack: Bool { !isTagView && !isSharedView && !isRecentsView && !isCleared && !backStack.isEmpty }
     /// 是否还有可前进的位置（工具栏箭头用；标签视图、所有标签视图与共享视图无地址位置，不提供前进后退）。
-    var canGoForward: Bool { !isTagView && !isSharedView && !isCleared && !forwardStack.isEmpty }
+    var canGoForward: Bool { !isTagView && !isSharedView && !isRecentsView && !isCleared && !forwardStack.isEmpty }
 
     /// 恢复上次的显示方式（不改写全局默认）。
     func restoreViewMode(_ mode: ViewMode) {
@@ -1946,9 +1997,27 @@ final class PaneView: NSView, NSMenuDelegate {
         AppSettings.sortAscending = value
     }
 
+    private var currentGroupScopeKey: String {
+        if isRecentsView { return "__virtual__::recents" }
+        if isSharedView { return "__virtual__::shared" }
+        if isAllTagsMode { return "__virtual__::allTags" }
+        if let tag = tagName { return "__virtual__::tag::\(tag)" }
+        return currentURL.standardizedFileURL.path
+    }
+
+    private func restoreGroupModeForCurrentScope() {
+        let fallback: GroupMode = isRecentsView ? .modified : .none
+        let resolved = AppSettings.groupMode(forKey: currentGroupScopeKey, default: fallback)
+        if groupMode != resolved {
+            groupMode = resolved
+        } else {
+            delegate?.pane(self, didChangeGroupMode: groupMode)
+        }
+    }
+
     func applyGroup(_ mode: GroupMode) {
         groupMode = mode
-        AppSettings.groupMode = mode.rawValue
+        AppSettings.setGroupMode(mode, forKey: currentGroupScopeKey)
     }
 
     @objc func refresh() { reload() }
@@ -2071,6 +2140,12 @@ final class PaneView: NSView, NSMenuDelegate {
         case 49:  // Space
             delegate?.paneDidRequestQuickLook(self)
             return true
+        case 53:  // Escape: 若空格预览窗口打开则关闭它
+            if QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared(), panel.isVisible {
+                panel.orderOut(nil)
+                return true
+            }
+            return false
         default:
             return false
         }
@@ -2970,60 +3045,8 @@ final class PaneView: NSView, NSMenuDelegate {
     }
 
     private func presentInfo(for urls: [URL]) {
-        guard let window else { return }
-        guard let url = urls.first else { return }
-
-        let keys: Set<URLResourceKey> = [.isDirectoryKey, .fileSizeKey,
-                                         .contentModificationDateKey, .creationDateKey,
-                                         .localizedTypeDescriptionKey, .isSymbolicLinkKey]
-        let values = try? url.resourceValues(forKeys: keys)
-        let isDirectory = values?.isDirectory ?? false
-
-        var lines: [String] = []
-        let displayName = FileManager.default.displayName(atPath: url.path)
-        let nameStr = displayName.isEmpty ? url.lastPathComponent : displayName
-        lines.append(String(format: "名称：%@".localized, nameStr))
-        let kindStr = values?.localizedTypeDescription ?? (isDirectory ? "文件夹".localized : "文件".localized)
-        lines.append(String(format: "种类：%@".localized, kindStr))
-        let isPackage = values?.isPackage ?? false
-        var sizeVal: Int64?
-        if !isDirectory {
-            if let size = values?.fileSize { sizeVal = Int64(size) }
-        } else if let cached = BundleSizeCache.shared.size(for: url) {
-            sizeVal = cached
-        } else if isPackage || isDirectory {
-            sizeVal = BundleSizeCache.calculateDirectorySize(at: url)
-            BundleSizeCache.shared.set(size: sizeVal ?? 0, for: url)
-        }
-        if let sizeVal {
-            lines.append(String(format: "大小：%@".localized, Format.bytes(sizeVal)))
-        }
-        if urls.count > 1 {
-            lines.append(String(format: "已选 %d 个项目，以上为第一个项目的信息".localized, urls.count))
-        }
-        lines.append(String(format: "位置：%@".localized, url.deletingLastPathComponent().path))
-        if let created = values?.creationDate { lines.append(String(format: "创建：%@".localized, Format.date(created))) }
-        if let modified = values?.contentModificationDate { lines.append(String(format: "修改：%@".localized, Format.date(modified))) }
-        if values?.isSymbolicLink == true {
-            let target = (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) ?? "?"
-            lines.append(String(format: "链接目标：%@".localized, target))
-        }
-        if !isDirectory, let appURL = NSWorkspace.shared.urlForApplication(toOpen: url) {
-            let appName = FileManager.default.displayName(atPath: appURL.path)
-            lines.append("\("打开方式：".localized)\(appName)")
-        }
-
-        let alert = NSAlert()
-        alert.messageText = "简介".localized
-        alert.informativeText = lines.joined(separator: "\n")
-
-        // 设置为目标文件/目录/应用的真实图标（避免默认显示为 Maple 自身图标）
-        let targetIcon = NSWorkspace.shared.icon(forFile: url.path)
-        targetIcon.size = NSSize(width: 64, height: 64)
-        alert.icon = targetIcon
-
-        alert.addButton(withTitle: "好")
-        alert.beginSheetModal(for: window)
+        guard !urls.isEmpty else { return }
+        FileInfoWindowController.show(for: urls, relativeTo: window)
     }
 
     private func presentError(_ error: Error, title: String) {

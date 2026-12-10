@@ -112,6 +112,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     return false
                 }()
 
+                if flags == [.command] && event.keyCode == 51,
+                   let activeRename = InlineRenameField.activeField {
+                    if activeRename.handleCommandBackspace() {
+                        return nil
+                    }
+                }
+
                 let lowerChars = chars.lowercased()
                 let isUndoKey = ((flags == [.control] || flags == [.command]) && lowerChars == "z")
                 let isRedoKey = ((flags == [.control, .shift] || flags == [.command, .shift]) && lowerChars == "z")

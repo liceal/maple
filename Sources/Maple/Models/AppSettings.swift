@@ -443,6 +443,21 @@ enum AppSettings {
         set { store.set(newValue, forKey: "groupMode") }
     }
 
+    /// 按文件夹/虚拟视图（路径或特殊键）独立记忆分组方式；未设置过的目录默认为 `.none`（最近使用默认按修改日期）。
+    private static var _folderGroupModes: [String: String] = store.dictionary(forKey: "folderGroupModes") as? [String: String] ?? [:]
+
+    static func groupMode(forKey key: String, default fallback: GroupMode = .none) -> GroupMode {
+        if let raw = _folderGroupModes[key] {
+            return GroupMode.fromStored(raw)
+        }
+        return fallback
+    }
+
+    static func setGroupMode(_ mode: GroupMode, forKey key: String) {
+        _folderGroupModes[key] = mode.rawValue
+        store.set(_folderGroupModes, forKey: "folderGroupModes")
+    }
+
     /// 各窗格上次所在目录（按窗格序号）。
     static var panePaths: [String] {
         get { store.stringArray(forKey: "panePaths") ?? [] }
@@ -729,10 +744,43 @@ enum AppSettings {
             current.append(category.rawValue)
         }
         visibleSidebarCategories = current
+        NotificationCenter.default.post(name: .sidebarItemsVisibilityDidChange, object: nil)
     }
 
     static func showAllSidebarCategories() {
         visibleSidebarCategories = SidebarCategory.allCases.map { $0.rawValue }
+        NotificationCenter.default.post(name: .sidebarItemsVisibilityDidChange, object: nil)
+    }
+
+    // MARK: - 侧栏单项显示/隐藏控制
+
+    private static let hiddenSidebarItemsKey = "hiddenSidebarItems"
+    private static var _hiddenSidebarItems: Set<String> = Set(store.stringArray(forKey: "hiddenSidebarItems") ?? [])
+
+    private static func sidebarItemKey(id: String, in category: SidebarCategory) -> String {
+        "\(category.rawValue)::\(id)"
+    }
+
+    static func isSidebarItemVisible(id: String, in category: SidebarCategory) -> Bool {
+        !_hiddenSidebarItems.contains(sidebarItemKey(id: id, in: category))
+    }
+
+    static func setSidebarItemVisible(_ visible: Bool, id: String, in category: SidebarCategory) {
+        let key = sidebarItemKey(id: id, in: category)
+        if visible {
+            _hiddenSidebarItems.remove(key)
+        } else {
+            _hiddenSidebarItems.insert(key)
+        }
+        store.set(Array(_hiddenSidebarItems), forKey: hiddenSidebarItemsKey)
+        NotificationCenter.default.post(name: .sidebarItemsVisibilityDidChange, object: nil)
+    }
+
+    static func showAllSidebarItems() {
+        _hiddenSidebarItems.removeAll()
+        store.removeObject(forKey: hiddenSidebarItemsKey)
+        visibleSidebarCategories = SidebarCategory.allCases.map { $0.rawValue }
+        NotificationCenter.default.post(name: .sidebarItemsVisibilityDidChange, object: nil)
     }
 
     /// 获取侧栏某个大模块内子项的自定义拖拽排序（按标识符存储）
@@ -866,6 +914,7 @@ extension Notification.Name {
     static let gridIconSizeDidChange = Notification.Name("AppSettingsGridIconSizeDidChange")
     static let sidebarIconSizeDidChange = Notification.Name("AppSettingsSidebarIconSizeDidChange")
     static let sidebarIconStyleDidChange = Notification.Name("AppSettingsSidebarIconStyleDidChange")
+    static let sidebarItemsVisibilityDidChange = Notification.Name("AppSettingsSidebarItemsVisibilityDidChange")
     static let paneAppearanceDidChange = Notification.Name("AppSettingsPaneAppearanceDidChange")
     static let itemInfoDidChange = Notification.Name("AppSettingsItemInfoDidChange")
     static let bottomStatusBarDidChange = Notification.Name("AppSettingsBottomStatusBarDidChange")
