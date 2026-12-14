@@ -376,6 +376,125 @@ final class FileSearchEngine {
         return result
     }
 
+    /// 窗格内联搜索专用极速引擎（毫秒级首屏 + C 层 `fts_open` 实时补全，零磁盘 xattr 开销）：
+    /// 1. 先从常驻内存索引按目录前缀毫秒级命中首屏结果并立刻回调 `onPartial`；
+    /// 2. 再用 C 层 `fts_open`/`fts_read`（跳过包内部与噪音目录）穿透扫描该目录，匹配通过后才零 I/O 构造 `FileItem`。
+    func quickSearchInFolder(
+        rootURL: URL,
+        showHidden: Bool,
+        limit: Int = 400,
+        matcher: @escaping (String) -> Bool,
+        shouldAbort: @escaping () -> Bool,
+        onPartial: @escaping ([FileItem]) -> Void,
+        onComplete: @escaping ([FileItem]) -> Void
+    ) {
+        let rootPath = rootURL.standardizedFileURL.path
+        let prefix = rootPath.hasSuffix("/") ? rootPath : (rootPath + "/")
+
+        // 阶段 1：常驻内存索引毫秒级首屏
+        lock.lock()
+        let snapshot = entries
+        lock.unlock()
+
+        if !snapshot.isEmpty {
+            var memHits: [FileItem] = []
+            memHits.reserveCapacity(min(limit, 64))
+            for entry in snapshot {
+                if shouldAbort() { return }
+                guard entry.path.hasPrefix(prefix) else { continue }
+                if !showHidden && entry.name.hasPrefix(".") { continue }
+                if matcher(entry.name) {
+                    memHits.append(FileItem(
+                        fastURL: URL(fileURLWithPath: entry.path),
+                        name: entry.name,
+                        isDirectory: entry.isDirectory,
+                        isPackage: entry.isPackage,
+                        size: entry.size,
+                        modified: Date(timeIntervalSince1970: entry.modified)
+                    ))
+                    if memHits.count >= limit { break }
+                }
+            }
+            if !shouldAbort() && !memHits.isEmpty {
+                DispatchQueue.main.async {
+                    if !shouldAbort() { onPartial(memHits) }
+                }
+            }
+        }
+
+        // 阶段 2：C 层 POSIX fts 极速实时扫描（只在文件名匹配后才构造 FileItem）
+        let cPath = strdup(rootPath)
+        defer { free(cPath) }
+        var paths: [UnsafeMutablePointer<CChar>?] = [cPath, nil]
+        var found: [FileItem] = []
+        found.reserveCapacity(min(limit, 64))
+
+        if let fts = fts_open(&paths, FTS_PHYSICAL | FTS_NOCHDIR | FTS_XDEV, nil) {
+            defer { fts_close(fts) }
+            var step = 0
+            while let entPtr = fts_read(fts) {
+                step &+= 1
+                if (step & 63) == 0 && shouldAbort() { return }
+
+                let info = Int32(entPtr.pointee.fts_info)
+                let level = Int(entPtr.pointee.fts_level)
+                if info == FTS_DP || info == FTS_DC || info == FTS_DNR || info == FTS_ERR || info == FTS_NS {
+                    continue
+                }
+                // 直接读取 fts_name（无 NSString 桥接与全路径构造开销），仅匹配命中后再构造 fullPath
+                let name = withUnsafePointer(to: &entPtr.pointee.fts_name) { ptr in
+                    ptr.withMemoryRebound(to: CChar.self, capacity: Int(entPtr.pointee.fts_namelen) + 1) {
+                        String(cString: $0)
+                    }
+                }
+                if name.isEmpty || name == "." || name == ".." { continue }
+
+                if level > 0 && !showHidden && name.hasPrefix(".") {
+                    if info == FTS_D { fts_set(fts, entPtr, FTS_SKIP) }
+                    continue
+                }
+                if level > 0 && info == FTS_D && Self.ignoredDirectoryNames.contains(name) {
+                    fts_set(fts, entPtr, FTS_SKIP)
+                    continue
+                }
+
+                let isDir = (info == FTS_D)
+                let isPkg = isDir && Self.isPackageName(name)
+                if isPkg {
+                    fts_set(fts, entPtr, FTS_SKIP)
+                } else if isDir && level >= 12 {
+                    fts_set(fts, entPtr, FTS_SKIP)
+                }
+                if level == 0 && isDir && !isPkg { continue }
+
+                guard matcher(name) else { continue }
+                guard let pathPtr = entPtr.pointee.fts_path else { continue }
+                let fullPath = String(cString: pathPtr)
+
+                var fileSize: Int64 = 0
+                var mtime: TimeInterval = 0
+                if let statPtr = entPtr.pointee.fts_statp {
+                    fileSize = Int64(statPtr.pointee.st_size)
+                    mtime = TimeInterval(statPtr.pointee.st_mtimespec.tv_sec)
+                }
+                found.append(FileItem(
+                    fastURL: URL(fileURLWithPath: fullPath),
+                    name: name,
+                    isDirectory: isDir,
+                    isPackage: isPkg,
+                    size: fileSize,
+                    modified: Date(timeIntervalSince1970: mtime)
+                ))
+                if found.count >= limit { break }
+            }
+        }
+
+        if shouldAbort() { return }
+        DispatchQueue.main.async {
+            if !shouldAbort() { onComplete(found) }
+        }
+    }
+
     // MARK: - `fzf` / `nucleo` 风格多词智能打分算法
 
     /// 计算单个条目对分词查询的匹配得分；不匹配返回 `nil`。

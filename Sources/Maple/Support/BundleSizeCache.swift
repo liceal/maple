@@ -1,14 +1,50 @@
 import Foundation
 
+/// 可取消的文件夹大小计算作用域：切换目录或关闭窗格时调用 `cancel()`，正在遍历的后台任务会立即中止并释放回调。
+final class SizeCalculationScope {
+    private let lock = NSLock()
+    private var _isCancelled = false
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return _isCancelled
+    }
+
+    func cancel() {
+        lock.lock()
+        _isCancelled = true
+        lock.unlock()
+    }
+
+    deinit {
+        cancel()
+    }
+}
+
 /// 应用程序包（.app）与目录大小的常驻内存缓存与异步并发计算管理器。
-/// 解决 macOS 系统对 .app 目录的 fileSize 报 nil 导致列表显示 0 KB 的系统级问题。
+/// 解决 macOS 系统对 .app 目录的 fileSize 报 nil 导致列表显示 0 KB 的系统级问题，同时支持按需点击计算并可随时取消。
 final class BundleSizeCache {
 
     static let shared = BundleSizeCache()
 
     let cache = NSCache<NSURL, NSNumber>()
+
+    private struct PendingRequest {
+        weak var scope: SizeCalculationScope?
+        let completion: (Int64?) -> Void
+    }
+
     private var pendingCallbacks: [URL: [(Int64) -> Void]] = [:]
+    private var scopedRequests: [URL: [PendingRequest]] = [:]
     private let lock = NSLock()
+    private let queue: OperationQueue = {
+        let q = OperationQueue()
+        q.name = "com.liceal.maple.sizecalc"
+        q.qualityOfService = .utility
+        q.maxConcurrentOperationCount = 3
+        return q
+    }()
 
     private init() {
         cache.countLimit = 5000
@@ -28,8 +64,24 @@ final class BundleSizeCache {
         lock.unlock()
     }
 
+    /// 某目录当前是否正在计算中
+    func isCalculating(url: URL) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if pendingCallbacks[url] != nil { return true }
+        if let reqs = scopedRequests[url] {
+            return reqs.contains { $0.scope != nil && $0.scope?.isCancelled == false }
+        }
+        return false
+    }
+
     /// 递归计算某个目录或包的大小（字节）
     static func calculateDirectorySize(at url: URL) -> Int64 {
+        calculateCancellableDirectorySize(at: url, shouldCancel: nil) ?? 0
+    }
+
+    /// 递归计算某个目录或包的大小（字节），支持中途取消。
+    static func calculateCancellableDirectorySize(at url: URL, shouldCancel: (() -> Bool)? = nil) -> Int64? {
         guard let enumerator = FileManager.default.enumerator(
             at: url,
             includingPropertiesForKeys: [.totalFileAllocatedSizeKey, .fileSizeKey, .isRegularFileKey],
@@ -37,7 +89,12 @@ final class BundleSizeCache {
         ) else { return 0 }
 
         var total: Int64 = 0
+        var checkedCount = 0
         for case let fileURL as URL in enumerator {
+            checkedCount += 1
+            if checkedCount & 63 == 0, shouldCancel?() == true {
+                return nil
+            }
             let vals = try? fileURL.resourceValues(forKeys: [.totalFileAllocatedSizeKey, .fileSizeKey, .isRegularFileKey])
             if vals?.isRegularFile == true {
                 if let s = vals?.totalFileAllocatedSize ?? vals?.fileSize {
@@ -45,6 +102,7 @@ final class BundleSizeCache {
                 }
             }
         }
+        if shouldCancel?() == true { return nil }
         return total
     }
 
@@ -65,7 +123,7 @@ final class BundleSizeCache {
         pendingCallbacks[url] = [completion]
         lock.unlock()
 
-        DispatchQueue.global(qos: .utility).async {
+        queue.addOperation {
             let total = Self.calculateDirectorySize(at: url)
             self.lock.lock()
             let callbacks = self.pendingCallbacks.removeValue(forKey: url) ?? []
@@ -75,6 +133,52 @@ final class BundleSizeCache {
             DispatchQueue.main.async {
                 for cb in callbacks {
                     cb(total)
+                }
+            }
+        }
+    }
+
+    /// 按需点击计算目录大小（带可取消作用域，切换目录或关闭窗口立即中止遍历并释放）。
+    func requestCancellableSize(for url: URL, scope: SizeCalculationScope, completion: @escaping (Int64?) -> Void) {
+        lock.lock()
+        if let cached = cache.object(forKey: url as NSURL) {
+            lock.unlock()
+            completion(cached.int64Value)
+            return
+        }
+        let req = PendingRequest(scope: scope, completion: completion)
+        if var list = scopedRequests[url] {
+            list.append(req)
+            scopedRequests[url] = list
+            lock.unlock()
+            return
+        }
+        scopedRequests[url] = [req]
+        lock.unlock()
+
+        queue.addOperation {
+            let shouldCancel: () -> Bool = { [weak self] in
+                guard let self else { return true }
+                self.lock.lock()
+                let list = self.scopedRequests[url] ?? []
+                let hasActive = list.contains { ($0.scope?.isCancelled ?? true) == false }
+                self.lock.unlock()
+                return !hasActive
+            }
+
+            let result = Self.calculateCancellableDirectorySize(at: url, shouldCancel: shouldCancel)
+
+            self.lock.lock()
+            let requests = self.scopedRequests.removeValue(forKey: url) ?? []
+            if let total = result {
+                self.cache.setObject(NSNumber(value: total), forKey: url as NSURL)
+            }
+            self.lock.unlock()
+
+            DispatchQueue.main.async {
+                for r in requests {
+                    guard let s = r.scope, !s.isCancelled else { continue }
+                    r.completion(result)
                 }
             }
         }

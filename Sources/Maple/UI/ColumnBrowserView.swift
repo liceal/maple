@@ -1776,7 +1776,9 @@ private final class ColumnRowCell: NSTableCellView {
     func configure(with item: FileItem) {
         self.currentItem = item
         self.isHiddenItem = item.isHidden
-        icon.image = IconCache.shared.icon(for: item)
+        IconCache.shared.applyIconOrThumbnail(for: item, maxDimension: 20, to: icon) { [weak self] in
+            self?.currentItem?.url
+        }
         title.stringValue = item.name
         tagDotsView.setColors(item.tagColors)
         chevron.isHidden = !item.isNavigable

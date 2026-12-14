@@ -555,6 +555,7 @@ final class FilePreviewPane: NSView {
     /// QuickLook 实时预览容器与按需创建的视图（在释放或移出窗口前显式调用 close()，彻底解决 macOS 11 下 -[QLPreviewView dealloc] 断言崩溃）
     private let previewContainer = NSView()
     private var qlPreviewView: QLPreviewView?
+    private var hasActivatedQLPreview = false
     /// 高清图标展示区（供应用、普通文件、多选汇总及无 QuickLook 时使用）
     private let iconView = NSImageView()
 
@@ -595,10 +596,13 @@ final class FilePreviewPane: NSView {
     func closePreviewView() {
         if let ql = qlPreviewView {
             ql.previewItem = nil
-            ql.close()
+            if hasActivatedQLPreview && ql.window != nil && !ql.isHiddenOrHasHiddenAncestor {
+                ql.close()
+            }
             ql.removeFromSuperview()
             qlPreviewView = nil
         }
+        hasActivatedQLPreview = false
     }
 
     private func ensurePreviewView() -> QLPreviewView? {
@@ -800,6 +804,7 @@ final class FilePreviewPane: NSView {
             previewContainer.isHidden = false
             iconView.isHidden = true
             ensurePreviewView()?.previewItem = item.url as QLPreviewItem
+            hasActivatedQLPreview = true
         } else {
             closePreviewView()
             previewContainer.isHidden = true

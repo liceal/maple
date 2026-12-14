@@ -1,4 +1,5 @@
 import AppKit
+import QuickLookThumbnailing
 import UniformTypeIdentifiers
 
 /// 单个文件/目录的不可变快照。一次性取出全部资源属性，避免在排序/绘制时反复访问磁盘。
@@ -319,12 +320,106 @@ final class IconCache {
 
     private let cache = NSCache<NSString, NSImage>()
     private let kindCache = NSCache<NSString, NSString>()
+    private let mediaThumbCache = NSCache<NSString, NSImage>()
+    private var pendingThumbCallbacks: [String: [(NSImage?) -> Void]] = [:]
+    private let thumbLock = NSLock()
     private let folderIcon = NSWorkspace.shared.icon(for: .folder)
     private let fileIcon = NSWorkspace.shared.icon(for: .data)
+
+    private static let mediaExtensions: Set<String> = [
+        "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "bmp", "tif", "tiff", "avif",
+        "mp4", "mov", "m4v", "mkv", "avi", "webm", "flv", "wmv", "ts", "mts"
+    ]
 
     init() {
         cache.countLimit = 2000
         kindCache.countLimit = 2000
+        mediaThumbCache.countLimit = 800
+    }
+
+    static func isMediaThumbnailCandidate(_ item: FileItem) -> Bool {
+        guard !item.isDirectory && !item.isPackage else { return false }
+        if let ct = item.contentType,
+           (ct.conforms(to: .image) || ct.conforms(to: .movie) || ct.conforms(to: .video)) {
+            return true
+        }
+        return mediaExtensions.contains(item.url.pathExtension.lowercased())
+    }
+
+    private func mediaCacheKey(for item: FileItem, maxDimension: CGFloat) -> String {
+        let bucket = maxDimension <= 36 ? "s" : "l"
+        return "\(bucket):\(item.url.path):\(Int(item.modified.timeIntervalSince1970))"
+    }
+
+    func cachedMediaThumbnail(for item: FileItem, maxDimension: CGFloat) -> NSImage? {
+        guard Self.isMediaThumbnailCandidate(item) else { return nil }
+        let key = mediaCacheKey(for: item, maxDimension: maxDimension) as NSString
+        return mediaThumbCache.object(forKey: key)
+    }
+
+    /// 异步生成图片缩略图或视频第一帧缩略图（带缓存与并发去重，滚动流畅不卡顿）。
+    func requestMediaThumbnail(for item: FileItem,
+                               maxDimension: CGFloat,
+                               scale: CGFloat = NSScreen.main?.backingScaleFactor ?? 2.0,
+                               completion: @escaping (NSImage?) -> Void) {
+        guard Self.isMediaThumbnailCandidate(item) else { return }
+        let key = mediaCacheKey(for: item, maxDimension: maxDimension)
+        if let hit = mediaThumbCache.object(forKey: key as NSString) {
+            completion(hit)
+            return
+        }
+
+        thumbLock.lock()
+        if var list = pendingThumbCallbacks[key] {
+            list.append(completion)
+            pendingThumbCallbacks[key] = list
+            thumbLock.unlock()
+            return
+        }
+        pendingThumbCallbacks[key] = [completion]
+        thumbLock.unlock()
+
+        let dim = maxDimension <= 36 ? CGFloat(48) : min(256, max(128, maxDimension * 1.5))
+        let req = QLThumbnailGenerator.Request(
+            fileAt: item.url,
+            size: CGSize(width: dim, height: dim),
+            scale: max(1, scale),
+            representationTypes: .thumbnail
+        )
+        QLThumbnailGenerator.shared.generateBestRepresentation(for: req) { [weak self] rep, _ in
+            guard let self else { return }
+            let img = rep?.nsImage
+            if let img {
+                self.mediaThumbCache.setObject(img, forKey: key as NSString)
+            }
+            self.thumbLock.lock()
+            let callbacks = self.pendingThumbCallbacks.removeValue(forKey: key) ?? []
+            self.thumbLock.unlock()
+            DispatchQueue.main.async {
+                for cb in callbacks {
+                    cb(img)
+                }
+            }
+        }
+    }
+
+    /// 统一为任意视图（列表/图标/分栏）设置文件图标，并在命中媒体文件时异步替换为图片缩略图或视频首帧（内置防单元格复用错位校验）。
+    func applyIconOrThumbnail(for item: FileItem,
+                              maxDimension: CGFloat,
+                              to imageView: NSImageView,
+                              currentURL: @escaping () -> URL?) {
+        if let cachedThumb = cachedMediaThumbnail(for: item, maxDimension: maxDimension) {
+            imageView.image = cachedThumb
+            return
+        }
+        imageView.image = icon(for: item)
+        guard Self.isMediaThumbnailCandidate(item) else { return }
+        let targetURL = item.url
+        let scale = imageView.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        requestMediaThumbnail(for: item, maxDimension: maxDimension, scale: scale) { [weak imageView] img in
+            guard let imageView, let img, currentURL() == targetURL else { return }
+            imageView.image = img
+        }
     }
 
     /// 内存级快速类型描述（避免搜索结果列表为成百上千个结果逐个发起磁盘 resourceValues 查询）。

@@ -280,8 +280,16 @@ final class PaneView: NSView, NSMenuDelegate {
     // MARK: - 文件监视器与重命名态
     private var directoryWatcher: DirectoryWatcher?
     var isInlineEditing: Bool {
-        InlineRenameField.activeField != nil || pathBar.isInlineEditingPath
+        InlineRenameField.activeField != nil || pathBar.isInlineEditingPath || searchBar.isEditingSearchField
     }
+
+    // MARK: - 窗格内联搜索栏（⌘F，仿 QSpace Pro）
+    private let searchBar = PaneSearchBar()
+    private var searchBarHeightConstraint: NSLayoutConstraint?
+    private var isInlineSearchVisible = false
+    private var inlineSearchWorkItem: DispatchWorkItem?
+    private var inlineSearchRecursiveResults: [FileItem]?
+    private var searchSnapshotsByPath: [String: InlineSearchSnapshot] = [:]
 
     // MARK: - 预览窗格与「所有标签…」左列
     private let allTagsColumn = AllTagsBrowserColumnView()
@@ -568,6 +576,22 @@ final class PaneView: NSView, NSMenuDelegate {
             widthConstraint
         ])
 
+        addSubview(searchBar)
+        searchBar.translatesAutoresizingMaskIntoConstraints = false
+        searchBar.isHidden = true
+        searchBar.alphaValue = 0
+        searchBar.onQueryChanged = { [weak self] query, options in
+            self?.handleInlineSearchChanged(query: query, options: options)
+        }
+        searchBar.onCloseRequested = { [weak self] in
+            self?.hideInlineSearch(animated: true)
+        }
+        searchBar.onFocusResultsRequested = { [weak self] in
+            self?.focus()
+        }
+        let searchHeight = searchBar.heightAnchor.constraint(equalToConstant: 0)
+        searchBarHeightConstraint = searchHeight
+
         addSubview(statusBar)
         statusBar.translatesAutoresizingMaskIntoConstraints = false
 
@@ -623,7 +647,12 @@ final class PaneView: NSView, NSMenuDelegate {
             header.leadingAnchor.constraint(equalTo: leadingAnchor),
             header.trailingAnchor.constraint(equalTo: trailingAnchor),
 
-            content.topAnchor.constraint(equalTo: header.bottomAnchor),
+            searchBar.topAnchor.constraint(equalTo: header.bottomAnchor),
+            searchBar.leadingAnchor.constraint(equalTo: leadingAnchor),
+            searchBar.trailingAnchor.constraint(equalTo: trailingAnchor),
+            searchHeight,
+
+            content.topAnchor.constraint(equalTo: searchBar.bottomAnchor),
             content.leadingAnchor.constraint(equalTo: leadingAnchor),
             content.trailingAnchor.constraint(equalTo: trailingAnchor),
             content.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
@@ -675,6 +704,7 @@ final class PaneView: NSView, NSMenuDelegate {
 
     private func wireCallbacks() {
         listView.onOpen = { [weak self] item in self?.open(item) }
+        listView.onLocateItem = { [weak self] item in self?.locateContainingFolder(of: item) }
         listView.onSelectionChange = { [weak self] _ in self?.selectionChanged() }
         listView.onActivate = { [weak self] in self?.activate() }
         listView.keyHandler = { [weak self] event in self?.handleKey(event) ?? false }
@@ -819,7 +849,13 @@ final class PaneView: NSView, NSMenuDelegate {
         let target = url.standardizedFileURL
         guard wasTagOrCleared || target.path != currentURL.standardizedFileURL.path || items.isEmpty else { return }
         // 历史由 refreshPathBar → applyPathBarLocation 统一记录，这里只负责切换目录
+        let departing = currentURL.standardizedFileURL
+        saveInlineSearchSnapshot(for: departing)
         if !recordHistory { suppressHistory = true }
+        // 进入新目录时收起搜索栏（旧目录的搜索状态已保存，后退回来会自动恢复）
+        if isInlineSearchVisible {
+            hideInlineSearch(animated: false, clearSnapshotForCurrentURL: false)
+        }
         currentURL = target
         restoreGroupModeForCurrentScope()
         reload()
@@ -1196,9 +1232,15 @@ final class PaneView: NSView, NSMenuDelegate {
         listView.sortField = sortField
         listView.ascending = ascending
         listView.currentFolderURL = currentURL
+        listView.showPathBaseURL = (isInlineSearchVisible && searchBar.options.showPath) ? activeDirectoryURL : nil
+        listView.showLocateButtonOnHover = isInlineSearchVisible || isTagView || isSharedView || isRecentsView
         iconView.currentFolderURL = currentURL
         galleryView.currentFolderURL = currentURL
-        sections = FileOrganizer.sections(items: items,
+
+        let activeItems = effectiveDisplayedItems()
+        let isFiltering = isInlineSearchActiveFilter
+
+        sections = FileOrganizer.sections(items: activeItems,
                                           sort: sortField,
                                           ascending: ascending,
                                           group: groupMode)
@@ -1211,13 +1253,138 @@ final class PaneView: NSView, NSMenuDelegate {
         case .gallery:
             galleryView.update(sections: sections)
         case .columns:
-            if isTagView || isSharedView || isCleared {
-                columnView.refreshWithCustomItems(items, sort: sortField, ascending: ascending, group: groupMode)
+            if isFiltering || isTagView || isSharedView || isRecentsView || isCleared {
+                columnView.refreshWithCustomItems(activeItems, sort: sortField, ascending: ascending, group: groupMode)
             } else {
                 columnView.refresh(root: currentURL, sort: sortField, ascending: ascending, group: groupMode)
             }
         }
         updateStatus()
+    }
+
+    // MARK: - 窗格内联搜索（⌘F）
+
+    private var isInlineSearchActiveFilter: Bool {
+        guard isInlineSearchVisible else { return false }
+        return !searchBar.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func effectiveDisplayedItems() -> [FileItem] {
+        guard isInlineSearchActiveFilter else { return items }
+        let opts = searchBar.options
+        if opts.searchSubfolders, let cached = inlineSearchRecursiveResults {
+            return cached
+        }
+        let matcher = opts.matchMode.makeMatcher(pattern: searchBar.query)
+        return items.filter { matcher($0.name) }
+    }
+
+    func showInlineSearch() {
+        activate()
+        if isInlineSearchVisible {
+            hideInlineSearch(animated: true)
+            return
+        }
+        isInlineSearchVisible = true
+        searchBar.isHidden = false
+        layoutSubtreeIfNeeded()
+
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.22
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            ctx.allowsImplicitAnimation = true
+            self.searchBarHeightConstraint?.animator().constant = PaneSearchBar.barHeight
+            self.searchBar.animator().alphaValue = 1.0
+            self.layoutSubtreeIfNeeded()
+        }, completionHandler: { [weak self] in
+            self?.searchBar.focusField()
+        })
+    }
+
+    func hideInlineSearch(animated: Bool, clearSnapshotForCurrentURL: Bool = true) {
+        if clearSnapshotForCurrentURL {
+            searchSnapshotsByPath.removeValue(forKey: activeDirectoryURL.standardizedFileURL.path)
+        }
+        guard isInlineSearchVisible else { return }
+        inlineSearchWorkItem?.cancel()
+        inlineSearchWorkItem = nil
+        inlineSearchRecursiveResults = nil
+        isInlineSearchVisible = false
+        searchBar.reset()
+        applyOrganization()
+
+        if animated {
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.18
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                ctx.allowsImplicitAnimation = true
+                self.searchBarHeightConstraint?.animator().constant = 0
+                self.searchBar.animator().alphaValue = 0.0
+                self.layoutSubtreeIfNeeded()
+            }, completionHandler: { [weak self] in
+                guard let self, !self.isInlineSearchVisible else { return }
+                self.searchBar.isHidden = true
+                self.focus()
+            })
+        } else {
+            searchBarHeightConstraint?.constant = 0
+            searchBar.alphaValue = 0
+            searchBar.isHidden = true
+        }
+    }
+
+    private func handleInlineSearchChanged(query: String, options: PaneSearchBar.Options) {
+        inlineSearchWorkItem?.cancel()
+        inlineSearchWorkItem = nil
+
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            searchBar.setSearching(false)
+            inlineSearchRecursiveResults = nil
+            applyOrganization()
+            return
+        }
+
+        if !options.searchSubfolders {
+            searchBar.setSearching(false)
+            inlineSearchRecursiveResults = nil
+            applyOrganization()
+            return
+        }
+
+        // 预编译一次匹配闭包（避免通配符/正则在遍历数万个文件时反复编译 NSRegularExpression）
+        let matcher = options.matchMode.makeMatcher(pattern: trimmed)
+        let instantLocal = items.filter { matcher($0.name) }
+        inlineSearchRecursiveResults = instantLocal
+        applyOrganization()
+        searchBar.setSearching(true)
+
+        // 再走 FileSearchEngine（内存索引毫秒级首屏 + C 层 POSIX fts 极速实时扫描）
+        let rootURL = activeDirectoryURL
+        let showHidden = AppSettings.showHidden
+        var workItem: DispatchWorkItem!
+        workItem = DispatchWorkItem { [weak self] in
+            FileSearchEngine.shared.quickSearchInFolder(
+                rootURL: rootURL,
+                showHidden: showHidden,
+                limit: 400,
+                matcher: matcher,
+                shouldAbort: { workItem.isCancelled },
+                onPartial: { [weak self] partial in
+                    guard let self, self.isInlineSearchVisible, self.inlineSearchWorkItem === workItem else { return }
+                    self.inlineSearchRecursiveResults = partial
+                    self.applyOrganization()
+                },
+                onComplete: { [weak self] finalItems in
+                    guard let self, self.isInlineSearchVisible, self.inlineSearchWorkItem === workItem else { return }
+                    self.inlineSearchRecursiveResults = finalItems
+                    self.searchBar.setSearching(false)
+                    self.applyOrganization()
+                }
+            )
+        }
+        inlineSearchWorkItem = workItem
+        DispatchQueue.global(qos: .userInitiated).async(execute: workItem)
     }
 
     private func handleDroppedFiles(_ urls: [URL], destinationDirectory: URL, isCopy: Bool) {
@@ -1556,6 +1723,10 @@ final class PaneView: NSView, NSMenuDelegate {
         tabs[activeTabIndex].isAllTagsMode = isAllTagsMode
         tabs[activeTabIndex].isSharedView = isSharedView
         tabs[activeTabIndex].isRecentsView = isRecentsView
+        tabs[activeTabIndex].isSearchVisible = isInlineSearchVisible
+        tabs[activeTabIndex].searchQuery = searchBar.query
+        tabs[activeTabIndex].searchOptions = searchBar.options
+        tabs[activeTabIndex].searchSnapshotsByPath = searchSnapshotsByPath
     }
 
     private func syncActiveTabState() {
@@ -1593,7 +1764,69 @@ final class PaneView: NSView, NSMenuDelegate {
             suppressHistory = false
             delegate?.pane(self, didNavigateTo: currentURL)
         }
+        applyTabSearchState(tab)
         refreshTabBarUI()
+    }
+
+    private func saveInlineSearchSnapshot(for url: URL) {
+        let key = url.standardizedFileURL.path
+        if isInlineSearchVisible {
+            searchSnapshotsByPath[key] = InlineSearchSnapshot(
+                isVisible: true,
+                query: searchBar.query,
+                options: searchBar.options
+            )
+        } else {
+            searchSnapshotsByPath.removeValue(forKey: key)
+        }
+    }
+
+    private func restoreInlineSearchIfNeeded(for url: URL) {
+        let key = url.standardizedFileURL.path
+        guard let snap = searchSnapshotsByPath[key], snap.isVisible else {
+            if isInlineSearchVisible {
+                hideInlineSearch(animated: false, clearSnapshotForCurrentURL: false)
+            }
+            return
+        }
+        inlineSearchWorkItem?.cancel()
+        inlineSearchWorkItem = nil
+        inlineSearchRecursiveResults = nil
+        isInlineSearchVisible = true
+        searchBar.applyState(query: snap.query, options: snap.options)
+        searchBarHeightConstraint?.constant = PaneSearchBar.barHeight
+        searchBar.alphaValue = 1.0
+        searchBar.isHidden = false
+        if !snap.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            handleInlineSearchChanged(query: snap.query, options: snap.options)
+        } else {
+            applyOrganization()
+        }
+    }
+
+    private func applyTabSearchState(_ tab: PaneTabItem) {
+        inlineSearchWorkItem?.cancel()
+        inlineSearchWorkItem = nil
+        inlineSearchRecursiveResults = nil
+
+        searchSnapshotsByPath = tab.searchSnapshotsByPath
+        isInlineSearchVisible = tab.isSearchVisible
+        searchBar.applyState(query: tab.searchQuery, options: tab.searchOptions)
+        if tab.isSearchVisible {
+            searchBarHeightConstraint?.constant = PaneSearchBar.barHeight
+            searchBar.alphaValue = 1.0
+            searchBar.isHidden = false
+            if !tab.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                handleInlineSearchChanged(query: tab.searchQuery, options: tab.searchOptions)
+            } else {
+                applyOrganization()
+            }
+        } else {
+            searchBarHeightConstraint?.constant = 0
+            searchBar.alphaValue = 0.0
+            searchBar.isHidden = true
+            applyOrganization()
+        }
     }
 
     func openNewTab(url: URL? = nil, select: Bool = true) {
@@ -1798,13 +2031,49 @@ final class PaneView: NSView, NSMenuDelegate {
         }
     }
 
+    /// 定位到某文件/子文件夹所在的父目录并高亮选中它（搜索/最近使用/标签结果用）。
+    func locateContainingFolder(of item: FileItem) {
+        let target = item.url.standardizedFileURL
+        let parent = target.deletingLastPathComponent().standardizedFileURL
+        guard FileManager.default.fileExists(atPath: target.path) else { return }
+        activate()
+        leaveTagMode()
+        if viewMode == .columns {
+            saveInlineSearchSnapshot(for: displayedLocation)
+            if isInlineSearchVisible {
+                hideInlineSearch(animated: false, clearSnapshotForCurrentURL: false)
+            }
+            columnView.locate(at: target)
+            currentURL = columnView.rootURL
+            refreshPathBar()
+            updateNavigationButtons()
+            updateStatus()
+            syncActiveTabState()
+            return
+        }
+        if parent.path == currentURL.standardizedFileURL.path {
+            saveInlineSearchSnapshot(for: currentURL)
+            if isInlineSearchVisible {
+                hideInlineSearch(animated: false, clearSnapshotForCurrentURL: false)
+            }
+            applyOrganization()
+            select(urls: [target])
+            syncActiveTabState()
+        } else {
+            navigate(to: parent)
+            select(urls: [target])
+        }
+    }
+
     @objc func goBack() {
         guard canGoBack, let previous = backStack.popLast() else { return }
         activate()
         leaveTagMode()
         let departing = displayedLocation
+        saveInlineSearchSnapshot(for: departing)
         forwardStack.append(departing)
         goToLocation(previous, record: false)
+        restoreInlineSearchIfNeeded(for: previous)
         // 若退回的是上一级父目录，自动高亮刚刚退出的子文件夹，方便定位
         if departing.deletingLastPathComponent().standardizedFileURL.path == previous.standardizedFileURL.path {
             select(urls: [departing])
@@ -1815,8 +2084,11 @@ final class PaneView: NSView, NSMenuDelegate {
         guard canGoForward, let next = forwardStack.popLast() else { return }
         activate()
         leaveTagMode()
-        backStack.append(displayedLocation)
+        let departing = displayedLocation
+        saveInlineSearchSnapshot(for: departing)
+        backStack.append(departing)
         goToLocation(next, record: false)
+        restoreInlineSearchIfNeeded(for: next)
     }
 
     /// 图标/列表视图下是否允许右滑回退：标签视图下始终禁止；常规目录下优先走后退历史，若无历史但非根目录则可右滑回到上一级父目录。
@@ -1842,8 +2114,10 @@ final class PaneView: NSView, NSMenuDelegate {
 
         activate()
         leaveTagMode()
+        saveInlineSearchSnapshot(for: departing)
         forwardStack.append(departing)
         goToLocation(parent, record: false)
+        restoreInlineSearchIfNeeded(for: parent)
         select(urls: [departing])
     }
 
@@ -1931,6 +2205,12 @@ final class PaneView: NSView, NSMenuDelegate {
         guard viewMode == .columns else {
             navigate(to: target, recordHistory: record)
             return
+        }
+        if record {
+            saveInlineSearchSnapshot(for: displayedLocation)
+            if isInlineSearchVisible {
+                hideInlineSearch(animated: false, clearSnapshotForCurrentURL: false)
+            }
         }
         if !record { suppressHistory = true }
         columnView.locate(at: target)
@@ -2081,6 +2361,11 @@ final class PaneView: NSView, NSMenuDelegate {
 
         if (flags == .command || flags == [.command, .shift]) && chars == "f" {
             return false
+        }
+
+        if flags == [] && event.keyCode == 53 && isInlineSearchVisible {
+            hideInlineSearch(animated: true)
+            return true
         }
 
         if flags == .command {
@@ -3110,6 +3395,11 @@ final class PaneView: NSView, NSMenuDelegate {
                 add(menu, "在新窗格中打开", #selector(contextOpenInOtherPane))
             }
             if targetItems.count == 1 {
+                let targetItem = targetItems[0]
+                let isInDifferentFolder = targetItem.url.deletingLastPathComponent().standardizedFileURL.path != activeDirectoryURL.standardizedFileURL.path
+                if (isInlineSearchVisible && isInDifferentFolder) || isTagView || isSharedView || isRecentsView {
+                    add(menu, "定位到所在文件夹", #selector(contextLocateContainingFolder))
+                }
                 add(menu, "在新窗口定位", #selector(contextLocateInOtherPane))
             }
 
@@ -3370,6 +3660,11 @@ final class PaneView: NSView, NSMenuDelegate {
     @objc private func contextLocateInOtherPane() {
         guard let item = effectiveContextItems.first else { return }
         NotificationCenter.default.post(name: .locateInOtherPane, object: item.url)
+    }
+
+    @objc private func contextLocateContainingFolder() {
+        guard let item = effectiveContextItems.first else { return }
+        locateContainingFolder(of: item)
     }
 
     @objc private func toggleTagFromMenu(_ sender: NSMenuItem) {

@@ -1249,7 +1249,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTableViewDat
         archLabel.textColor = .tertiaryLabelColor
         stack.addArrangedSubview(archLabel)
 
-        let descLabel = NSTextField(wrappingLabelWithString: "Maple 是一款专为 macOS 设计的极速、轻量、多窗格文件管理器。\n纯原生 Swift + AppKit 开发，极致性能，丝滑流畅。".localized)
+        let descLabel = NSTextField(wrappingLabelWithString: "Maple 是一款专为 macOS 打造的访达增强版文件管理器。\n延续熟悉的原生操作习惯，零学习成本无缝切换，同时带来多窗格、多标签与更顺手的高效体验。".localized)
         descLabel.alignment = .center
         descLabel.font = .systemFont(ofSize: 12)
         descLabel.textColor = .secondaryLabelColor

@@ -1,5 +1,12 @@
 import AppKit
 
+/// 单个目录在历史栈中的搜索栏状态快照（用于前进/后退时恢复搜索框与关键词）。
+struct InlineSearchSnapshot: Equatable {
+    var isVisible: Bool
+    var query: String
+    var options: PaneSearchBar.Options
+}
+
 /// 单个窗格标签页的快照状态（用于在同窗格多标签间切换）。
 struct PaneTabItem: Equatable {
     let id: UUID
@@ -13,6 +20,10 @@ struct PaneTabItem: Equatable {
     var isSharedView: Bool
     var isRecentsView: Bool
     var isPinned: Bool
+    var isSearchVisible: Bool
+    var searchQuery: String
+    var searchOptions: PaneSearchBar.Options
+    var searchSnapshotsByPath: [String: InlineSearchSnapshot]
 
     init(
         id: UUID = UUID(),
@@ -25,7 +36,11 @@ struct PaneTabItem: Equatable {
         isAllTagsMode: Bool = false,
         isSharedView: Bool = false,
         isRecentsView: Bool = false,
-        isPinned: Bool = false
+        isPinned: Bool = false,
+        isSearchVisible: Bool = false,
+        searchQuery: String = "",
+        searchOptions: PaneSearchBar.Options = PaneSearchBar.Options(),
+        searchSnapshotsByPath: [String: InlineSearchSnapshot] = [:]
     ) {
         let std = url.standardizedFileURL
         self.id = id
@@ -39,6 +54,10 @@ struct PaneTabItem: Equatable {
         self.isSharedView = isSharedView
         self.isRecentsView = isRecentsView
         self.isPinned = isPinned
+        self.isSearchVisible = isSearchVisible
+        self.searchQuery = searchQuery
+        self.searchOptions = searchOptions
+        self.searchSnapshotsByPath = searchSnapshotsByPath
     }
 
     static func displayTitle(for url: URL, tagName: String?, isAllTagsMode: Bool, isSharedView: Bool, isRecentsView: Bool = false) -> String {
@@ -139,9 +158,19 @@ final class PaneTabBar: NSView {
         ])
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.65).cgColor
+        }
+        needsDisplay = true
+    }
+
     override func updateLayer() {
         super.updateLayer()
-        layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.65).cgColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.65).cgColor
+        }
     }
 
     override func layout() {
@@ -488,24 +517,33 @@ private final class PaneTabCellView: NSView {
     }
 
     private func refreshVisualState() {
-        let isPinned = item?.isPinned ?? false
-        pinBadge.isHidden = !isPinned
-        closeButton.isHidden = isPinned || !isHovered
-        trailingSep.isHidden = !showTrailingSeparator
-        trailingSep.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.35).cgColor
-        activeTopAccent.layer?.backgroundColor = isActive
-            ? NSColor.controlAccentColor.withAlphaComponent(0.85).cgColor
-            : NSColor.clear.cgColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let isPinned = item?.isPinned ?? false
+            pinBadge.isHidden = !isPinned
+            closeButton.isHidden = isPinned || !isHovered
+            trailingSep.isHidden = !showTrailingSeparator
+            trailingSep.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.35).cgColor
+            activeTopAccent.layer?.backgroundColor = isActive
+                ? NSColor.controlAccentColor.withAlphaComponent(0.85).cgColor
+                : NSColor.clear.cgColor
+            titleLabel.textColor = isActive ? .labelColor : .secondaryLabelColor
 
-        if isDropHighlighted {
-            layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.18).cgColor
-        } else if isActive {
-            layer?.backgroundColor = Theme.paneBackground.cgColor
-        } else if isHovered {
-            layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.055).cgColor
-        } else {
-            layer?.backgroundColor = NSColor.clear.cgColor
+            if isDropHighlighted {
+                layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.18).cgColor
+            } else if isActive {
+                layer?.backgroundColor = Theme.paneBackground.cgColor
+            } else if isHovered {
+                layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.055).cgColor
+            } else {
+                layer?.backgroundColor = NSColor.clear.cgColor
+            }
         }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshVisualState()
+        needsDisplay = true
     }
 
     override func updateLayer() {

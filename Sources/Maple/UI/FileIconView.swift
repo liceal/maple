@@ -1386,7 +1386,9 @@ final class FileIconItem: NSCollectionViewItem {
             iconHeightConstraint.constant = Self.iconSize
         }
 
-        iconView.image = IconCache.shared.icon(for: item)
+        IconCache.shared.applyIconOrThumbnail(for: item, maxDimension: Self.iconSize, to: iconView) { [weak self] in
+            self?.model?.url
+        }
         label.stringValue = item.name
         updateSelectionVisuals()
     }

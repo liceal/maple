@@ -19,8 +19,27 @@ final class FileListView: NSView {
     var keyHandler: ((NSEvent) -> Bool)?
     var menuProvider: ((FileItem?) -> NSMenu?)?
     var onFileRenamed: ((URL, URL) -> Void)?
-    var currentFolderURL: URL?
+    var onLocateItem: ((FileItem) -> Void)?
+    var currentFolderURL: URL? {
+        didSet {
+            if oldValue?.standardizedFileURL.path != currentFolderURL?.standardizedFileURL.path {
+                sizeScope.cancel()
+                sizeScope = SizeCalculationScope()
+            }
+        }
+    }
+    fileprivate var sizeScope = SizeCalculationScope()
     var onDropFiles: (([URL], URL, Bool) -> Void)?
+
+    /// 搜索/跨目录视图时允许鼠标悬停行右侧显示「定位到所在文件夹」小按钮
+    var showLocateButtonOnHover: Bool = false {
+        didSet {
+            if !showLocateButtonOnHover {
+                updateHoveredRow(atWindowPoint: nil)
+            }
+        }
+    }
+    private var hoveredLocateRow: Int = -1
 
     /// 触摸板双指左右滑动手势回调（右滑回退上一级 / 历史后退，左滑历史前进）。
     var canSwipeBack: (() -> Bool)?
@@ -257,6 +276,29 @@ final class FileListView: NSView {
     fileprivate var columnLayout = ColumnLayout()
     /// 实际数据列总宽度（右侧超出此宽度部分为独立空白区，不随行高亮）
     var contentColumnsWidth: CGFloat { columnLayout.totalWidth }
+    /// 搜索栏开启「显示路径」时，记录搜索基准目录；非 nil 时在文件名右侧显示中间省略的相对路径。
+    var showPathBaseURL: URL? {
+        didSet {
+            guard oldValue?.standardizedFileURL.path != showPathBaseURL?.standardizedFileURL.path else { return }
+            outline.reloadData()
+        }
+    }
+
+    fileprivate func relativePathSuffix(for item: FileItem) -> String? {
+        guard let baseURL = showPathBaseURL else { return nil }
+        let basePath = baseURL.standardizedFileURL.path
+        let parentPath = item.url.deletingLastPathComponent().standardizedFileURL.path
+        let rootName = baseURL.lastPathComponent.isEmpty ? "/" : baseURL.lastPathComponent
+        if parentPath == basePath {
+            return rootName
+        }
+        let prefix = basePath.hasSuffix("/") ? basePath : basePath + "/"
+        if parentPath.hasPrefix(prefix) {
+            let rel = String(parentPath.dropFirst(prefix.count))
+            return rel.isEmpty ? rootName : "\(rootName)/\(rel)"
+        }
+        return (parentPath as NSString).abbreviatingWithTildeInPath
+    }
 
     override func layout() {
         super.layout()
@@ -1016,6 +1058,39 @@ final class FileListView: NSView {
     }
 
     /// 命中某条分隔线（docX 为文档坐标）。
+    fileprivate func shouldShowLocateButton(for item: FileItem) -> Bool {
+        guard showLocateButtonOnHover else { return false }
+        if let cur = currentFolderURL?.standardizedFileURL.path {
+            return item.url.deletingLastPathComponent().standardizedFileURL.path != cur
+        }
+        return true
+    }
+
+    fileprivate func updateHoveredRow(atWindowPoint winPt: NSPoint?) {
+        let newRow: Int
+        if showLocateButtonOnHover, let winPt {
+            let pt = outline.convert(winPt, from: nil)
+            let row = outline.row(at: pt)
+            if row >= 0, let node = outline.item(atRow: row) as? FileNode, shouldShowLocateButton(for: node.item) {
+                newRow = row
+            } else {
+                newRow = -1
+            }
+        } else {
+            newRow = -1
+        }
+        guard newRow != hoveredLocateRow else { return }
+        if hoveredLocateRow >= 0, hoveredLocateRow < outline.numberOfRows,
+           let oldCell = outline.view(atColumn: 0, row: hoveredLocateRow, makeIfNecessary: false) as? FileRowCell {
+            oldCell.setHoverLocateVisible(false)
+        }
+        hoveredLocateRow = newRow
+        if newRow >= 0, newRow < outline.numberOfRows,
+           let newCell = outline.view(atColumn: 0, row: newRow, makeIfNecessary: false) as? FileRowCell {
+            newCell.setHoverLocateVisible(true)
+        }
+    }
+
     fileprivate func divider(at docX: CGFloat, tolerance: CGFloat) -> ColumnDivider? {
         for div in dividers() {
             let leftTol = tolerance
@@ -1314,7 +1389,8 @@ extension FileListView: NSOutlineViewDataSource, NSOutlineViewDelegate {
         let cell = (outlineView.makeView(withIdentifier: identifier, owner: self) as? FileRowCell)
             ?? FileRowCell(identifier: identifier)
         cell.owner = self
-        cell.configure(with: node.item)
+        cell.setHoverLocateVisible(false)
+        cell.configure(with: node.item, pathSuffix: relativePathSuffix(for: node.item))
         cell.onCommitRename = { [weak self, weak node] newName in
             guard let self, let node else { return }
             self.performRename(item: node.item, newName: newName)
@@ -2166,12 +2242,14 @@ private final class ColumnDividerLayer: NSView {
         }
         // 如果光标在垂直或水平滚动条上方，重置列线 hover 并穿透
         if owner.isWindowPointInScroller(event.locationInWindow) {
+            owner.updateHoveredRow(atWindowPoint: nil)
             if hoveredDividerTarget != nil {
                 hoveredDividerTarget = nil
                 needsDisplay = true
             }
             return
         }
+        owner.updateHoveredRow(atWindowPoint: event.locationInWindow)
         if let field = InlineRenameField.activeField, field.window === window,
            field.containsWindowPoint(event.locationInWindow) {
             if hoveredDividerTarget != nil {
@@ -2195,6 +2273,7 @@ private final class ColumnDividerLayer: NSView {
     }
 
     override func mouseExited(with event: NSEvent) {
+        owner?.updateHoveredRow(atWindowPoint: nil)
         if hoveredDividerTarget != nil {
             hoveredDividerTarget = nil
             needsDisplay = true
@@ -2358,9 +2437,15 @@ enum ColumnResizeCursor {
 private final class FileRowCell: NSTableCellView {
     private let icon = NSImageView()
     private let title = NSTextField(labelWithString: "")
+    private let pathLabel = NSTextField(labelWithString: "")
+    private let locateButton = HoverLocateButton()
     private let tagDotsView = TagDotsView()
     /// 每种列一个标签，按需创建。
     private var valueLabels: [ListColumn: NSTextField] = [:]
+    private let sizeCalcButton = ClickableSizeDashButton()
+    private var sizeSpinner: NSProgressIndicator?
+    private var isSizeCalculating = false
+    private var isSizeClickableDash = false
     /// 列布局的来源：始终取列表里的最新布局，列宽变化后行内列位置不会停留在旧值。
     weak var owner: FileListView?
     /// 当前显示的文件（补建列标签时要按它填值）。
@@ -2376,7 +2461,7 @@ private final class FileRowCell: NSTableCellView {
         super.init(frame: .zero)
         self.identifier = identifier
 
-        for field in [icon, title, tagDotsView] as [NSView] {
+        for field in [icon, title, pathLabel, locateButton, tagDotsView] as [NSView] {
             field.translatesAutoresizingMaskIntoConstraints = true
             field.autoresizingMask = []
         }
@@ -2388,7 +2473,41 @@ private final class FileRowCell: NSTableCellView {
         title.isEditable = false
         title.isSelectable = false
 
-        for field in [icon, title, tagDotsView] as [NSView] { addSubview(field) }
+        pathLabel.font = .systemFont(ofSize: 11.5)
+        pathLabel.lineBreakMode = .byTruncatingMiddle
+        pathLabel.isEditable = false
+        pathLabel.isSelectable = false
+        pathLabel.isHidden = true
+
+        locateButton.bezelStyle = .inline
+        locateButton.isBordered = false
+        locateButton.image = Theme.symbol("arrow.up.forward.square", size: 12.5, weight: .regular)
+        locateButton.imagePosition = .imageOnly
+        locateButton.toolTip = "定位到所在文件夹".localized
+        locateButton.target = self
+        locateButton.action = #selector(locateClicked)
+        locateButton.isHidden = true
+
+        sizeCalcButton.translatesAutoresizingMaskIntoConstraints = true
+        sizeCalcButton.autoresizingMask = []
+        sizeCalcButton.toolTip = "点击计算大小".localized
+        sizeCalcButton.target = self
+        sizeCalcButton.action = #selector(sizeDashButtonClicked)
+        sizeCalcButton.isHidden = true
+
+        for field in [icon, title, pathLabel, locateButton, sizeCalcButton, tagDotsView] as [NSView] { addSubview(field) }
+    }
+
+    @objc private func locateClicked() {
+        guard let item else { return }
+        owner?.onLocateItem?(item)
+    }
+
+    func setHoverLocateVisible(_ visible: Bool) {
+        let shouldShow = visible && renameField == nil
+        guard locateButton.isHidden == shouldShow else { return }
+        locateButton.isHidden = !shouldShow
+        updateFrames()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -2406,6 +2525,13 @@ private final class FileRowCell: NSTableCellView {
         super.prepareForReuse()
         tagDotsView.setColors([])
         tagDotsView.isHidden = true
+        pathLabel.stringValue = ""
+        pathLabel.toolTip = nil
+        pathLabel.isHidden = true
+        locateButton.isHidden = true
+        isSizeClickableDash = false
+        sizeCalcButton.isHidden = true
+        setSizeCalculating(false)
         if let field = renameField {
             renameField = nil
             field.cancelSilently()
@@ -2441,6 +2567,8 @@ private final class FileRowCell: NSTableCellView {
         )
         self.renameField = field
         title.isHidden = true
+        pathLabel.isHidden = true
+        locateButton.isHidden = true
         tagDotsView.isHidden = true
         addSubview(field)
         updateFrames()
@@ -2452,6 +2580,7 @@ private final class FileRowCell: NSTableCellView {
             guard let self else { return }
             self.renameField = nil
             self.title.isHidden = false
+            self.pathLabel.isHidden = self.pathLabel.stringValue.isEmpty
             self.updateColors()
             self.updateFrames()
             if let doc = self.owner?.listScrollView.documentView {
@@ -2526,25 +2655,56 @@ private final class FileRowCell: NSTableCellView {
                 title.frame = titleTarget
             }
         } else {
-            let titleWidth: CGFloat
+            var rightEdge = localNameRight
             let tagCount = item?.tags.count ?? 0
             if tagCount > 0 {
                 let dotsW = TagDotsView.preferredWidth(count: tagCount)
-                let tagX = localNameRight - dotsW
+                let tagX = rightEdge - dotsW
                 tagDotsView.isHidden = false
                 tagDotsView.frame = NSRect(x: tagX,
                                            y: floor((rowHeight - 12) / 2),
                                            width: dotsW, height: 12)
-                let titleRight = tagX - 6
-                titleWidth = max(20, titleRight - nameX)
+                rightEdge = tagX - 6
             } else {
-                titleWidth = max(0, localNameRight - nameX)
                 tagDotsView.isHidden = true
             }
-            title.frame = NSRect(x: nameX,
-                                 y: textY,
-                                 width: titleWidth,
-                                 height: textHeight)
+
+            if !locateButton.isHidden {
+                let btnW: CGFloat = 17
+                let btnH: CGFloat = 17
+                let btnRight = tagCount > 0 ? rightEdge : (layout.nameRect.maxX - dx - 2)
+                let btnX = btnRight - btnW
+                locateButton.frame = NSRect(x: btnX,
+                                            y: floor((rowHeight - btnH) / 2),
+                                            width: btnW, height: btnH)
+                rightEdge = btnX
+            }
+
+            let areaWidth = max(0, rightEdge - nameX)
+
+            if !pathLabel.isHidden, !pathLabel.stringValue.isEmpty, areaWidth > 72 {
+                let naturalNameW = ceil(title.fittingSize.width)
+                let minPathW: CGFloat = 68
+                let maxNameW = max(60, areaWidth - minPathW - 6)
+                let actualNameW = min(naturalNameW, maxNameW)
+                title.frame = NSRect(x: nameX,
+                                     y: textY,
+                                     width: actualNameW,
+                                     height: textHeight)
+                let pathX = nameX + actualNameW + 6
+                let pathW = max(0, areaWidth - actualNameW - 6)
+                let pathH = ceil(pathLabel.fittingSize.height)
+                let pathY = textY + (textHeight - pathH) / 2
+                pathLabel.frame = NSRect(x: pathX,
+                                         y: pathY,
+                                         width: pathW,
+                                         height: pathH)
+            } else {
+                title.frame = NSRect(x: nameX,
+                                     y: textY,
+                                     width: areaWidth,
+                                     height: textHeight)
+            }
         }
 
         let shown = Set(layout.entries.map { $0.column })
@@ -2556,6 +2716,28 @@ private final class FileRowCell: NSTableCellView {
                 label.alignment = .right
                 label.frame = NSRect(x: rect.minX, y: textY,
                                      width: max(0, rect.width - 6), height: textHeight)
+                label.isHidden = isSizeCalculating || isSizeClickableDash
+                sizeCalcButton.isHidden = !isSizeClickableDash || isSizeCalculating
+                if !sizeCalcButton.isHidden {
+                    let btnW = max(24, rect.width - 6)
+                    let btnH = max(18, rowHeight - 2)
+                    sizeCalcButton.frame = NSRect(
+                        x: rect.minX,
+                        y: floor((rowHeight - btnH) / 2),
+                        width: btnW,
+                        height: btnH
+                    )
+                }
+                if let spinner = sizeSpinner {
+                    spinner.isHidden = !isSizeCalculating
+                    let dim: CGFloat = 12
+                    spinner.frame = NSRect(
+                        x: max(rect.minX, rect.maxX - 6 - dim),
+                        y: floor((rowHeight - dim) / 2),
+                        width: dim,
+                        height: dim
+                    )
+                }
             } else {
                 label.alignment = .left
                 label.frame = NSRect(x: rect.minX + 6, y: textY,
@@ -2564,6 +2746,10 @@ private final class FileRowCell: NSTableCellView {
         }
         for (column, label) in valueLabels where !shown.contains(column) {
             label.isHidden = true
+            if column == .size {
+                sizeSpinner?.isHidden = true
+                sizeCalcButton.isHidden = true
+            }
         }
     }
 
@@ -2594,22 +2780,39 @@ private final class FileRowCell: NSTableCellView {
     }
 
     private func updateColors() {
-        if backgroundStyle == .emphasized {
-            title.textColor = .white
-            for (_, label) in valueLabels {
-                label.textColor = NSColor.white.withAlphaComponent(0.85)
-            }
-        } else {
-            title.textColor = item?.isHidden == true ? .secondaryLabelColor : .labelColor
-            for (_, label) in valueLabels {
-                label.textColor = .secondaryLabelColor
-            }
+        let isEmphasized = (backgroundStyle == .emphasized)
+        let primaryColor: NSColor = isEmphasized
+            ? .white
+            : (item?.isHidden == true ? .secondaryLabelColor : .labelColor)
+        let secondaryColor: NSColor = isEmphasized
+            ? NSColor.white.withAlphaComponent(0.85)
+            : .secondaryLabelColor
+
+        title.textColor = primaryColor
+        pathLabel.textColor = isEmphasized
+            ? NSColor.white.withAlphaComponent(0.72)
+            : .tertiaryLabelColor
+        locateButton.isEmphasizedRow = isEmphasized
+        sizeCalcButton.isEmphasizedRow = isEmphasized
+        for (_, label) in valueLabels {
+            label.textColor = secondaryColor
         }
     }
 
-    func configure(with item: FileItem) {
+    func configure(with item: FileItem, pathSuffix: String? = nil) {
         self.item = item
-        icon.image = IconCache.shared.icon(for: item)
+        if let suffix = pathSuffix, !suffix.isEmpty {
+            pathLabel.stringValue = suffix
+            pathLabel.toolTip = item.url.deletingLastPathComponent().path
+            pathLabel.isHidden = false
+        } else {
+            pathLabel.stringValue = ""
+            pathLabel.toolTip = nil
+            pathLabel.isHidden = true
+        }
+        IconCache.shared.applyIconOrThumbnail(for: item, maxDimension: AppSettings.listIconSize, to: icon) { [weak self] in
+            self?.item?.url
+        }
         title.stringValue = item.name
         tagDotsView.setColors(item.tagColors)
         for (column, label) in valueLabels {
@@ -2619,9 +2822,72 @@ private final class FileRowCell: NSTableCellView {
         updateFrames()
     }
 
+    private func setSizeCalculating(_ calculating: Bool) {
+        isSizeCalculating = calculating
+        if calculating {
+            let spinner: NSProgressIndicator
+            if let existing = sizeSpinner {
+                spinner = existing
+            } else {
+                let s = NSProgressIndicator()
+                s.style = .spinning
+                s.controlSize = .mini
+                s.isDisplayedWhenStopped = false
+                s.translatesAutoresizingMaskIntoConstraints = true
+                s.autoresizingMask = []
+                addSubview(s)
+                sizeSpinner = s
+                spinner = s
+            }
+            spinner.isHidden = false
+            spinner.startAnimation(nil)
+            valueLabels[.size]?.isHidden = true
+        } else {
+            sizeSpinner?.stopAnimation(nil)
+            sizeSpinner?.isHidden = true
+            if let sizeLabel = valueLabels[.size], owner?.columnLayout.entries.contains(where: { $0.column == .size }) == true {
+                sizeLabel.isHidden = false
+            }
+        }
+        updateFrames()
+    }
+
+    @objc private func sizeDashButtonClicked() {
+        guard let item,
+              item.isNavigable,
+              !item.isPackage,
+              !AppSettings.calculateFolderSizes,
+              BundleSizeCache.shared.size(for: item.url) == nil,
+              !BundleSizeCache.shared.isCalculating(url: item.url),
+              let scope = owner?.sizeScope else { return }
+
+        let targetURL = item.url
+        isSizeClickableDash = false
+        sizeCalcButton.isHidden = true
+        setSizeCalculating(true)
+        BundleSizeCache.shared.requestCancellableSize(for: targetURL, scope: scope) { [weak self] size in
+            guard let self, self.item?.url == targetURL else { return }
+            self.setSizeCalculating(false)
+            if let size {
+                self.isSizeClickableDash = false
+                self.sizeCalcButton.isHidden = true
+                self.valueLabels[.size]?.stringValue = Format.bytes(size)
+                self.valueLabels[.size]?.isHidden = false
+            } else {
+                self.isSizeClickableDash = true
+                self.valueLabels[.size]?.stringValue = "--"
+                self.updateFrames()
+            }
+        }
+    }
+
     private func configureLabel(_ label: NSTextField, for column: ListColumn, item: FileItem) {
         if column == .size {
-            if item.isPackage {
+            if item.isPackage || (item.isNavigable && AppSettings.calculateFolderSizes) {
+                isSizeClickableDash = false
+                sizeCalcButton.isHidden = true
+                setSizeCalculating(false)
+                label.toolTip = nil
                 if let cached = BundleSizeCache.shared.size(for: item.url) {
                     label.stringValue = Format.bytes(cached)
                 } else {
@@ -2633,32 +2899,39 @@ private final class FileRowCell: NSTableCellView {
                 }
                 return
             } else if item.isNavigable {
-                if AppSettings.calculateFolderSizes {
-                    if let cached = BundleSizeCache.shared.size(for: item.url) {
-                        label.stringValue = Format.bytes(cached)
-                    } else {
-                        label.stringValue = "--"
-                        BundleSizeCache.shared.requestSize(for: item.url) { [weak self, weak label] size in
-                            guard let self, let label, self.item?.url == item.url else { return }
-                            label.stringValue = Format.bytes(size)
-                        }
-                    }
-                    return
+                if let cached = BundleSizeCache.shared.size(for: item.url) {
+                    isSizeClickableDash = false
+                    sizeCalcButton.isHidden = true
+                    setSizeCalculating(false)
+                    label.stringValue = Format.bytes(cached)
+                    label.toolTip = nil
+                } else if BundleSizeCache.shared.isCalculating(url: item.url) {
+                    isSizeClickableDash = false
+                    sizeCalcButton.isHidden = true
+                    label.stringValue = ""
+                    label.toolTip = nil
+                    setSizeCalculating(true)
                 } else {
+                    setSizeCalculating(false)
+                    isSizeClickableDash = true
                     label.stringValue = "--"
-                    return
+                    label.toolTip = nil
                 }
+                return
+            } else {
+                isSizeClickableDash = false
+                sizeCalcButton.isHidden = true
+                setSizeCalculating(false)
             }
         }
+        label.lineBreakMode = .byTruncatingTail
+        label.toolTip = nil
         label.stringValue = column.value(for: item)
     }
 
     /// 按需创建某一列的标签（列显示设置随时可变，缺哪列补哪列）。
     private func makeValueLabel(for column: ListColumn, item: FileItem?) -> NSTextField {
         let label = NSTextField(labelWithString: "")
-        if let item {
-            configureLabel(label, for: column, item: item)
-        }
         label.translatesAutoresizingMaskIntoConstraints = true
         label.autoresizingMask = []
         label.font = .systemFont(ofSize: 13)
@@ -2666,6 +2939,9 @@ private final class FileRowCell: NSTableCellView {
         label.lineBreakMode = .byTruncatingTail
         addSubview(label)
         valueLabels[column] = label
+        if let item {
+            configureLabel(label, for: column, item: item)
+        }
         return label
     }
 }
@@ -2695,5 +2971,225 @@ private final class GroupRowCell: NSTableCellView {
 
     func configure(title: String, count: Int, collapsed: Bool) {
         headerView.configure(title: title, count: count, collapsed: collapsed)
+    }
+}
+
+/// 列表行右侧悬浮定位按钮：无灰底，悬停图标变浅蓝色、按下变深蓝色，并显示手型光标。
+private final class HoverLocateButton: NSButton {
+    private var tracking: NSTrackingArea?
+    private var isHovered = false {
+        didSet {
+            guard oldValue != isHovered else { return }
+            updateAppearance()
+        }
+    }
+    private var isPressed = false {
+        didSet {
+            guard oldValue != isPressed else { return }
+            updateAppearance()
+        }
+    }
+    var isEmphasizedRow = false {
+        didSet { updateAppearance() }
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        updateAppearance()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        NSCursor.pointingHand.set()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        NSCursor.arrow.set()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        isPressed = true
+        defer { isPressed = false }
+        guard let window else { return }
+        while true {
+            guard let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) else { break }
+            let local = convert(next.locationInWindow, from: nil)
+            let inside = bounds.contains(local)
+            isPressed = inside
+            if next.type == .leftMouseUp {
+                if inside, let action {
+                    sendAction(action, to: target)
+                }
+                break
+            }
+        }
+    }
+
+    override var isHidden: Bool {
+        didSet {
+            if isHidden {
+                isHovered = false
+                isPressed = false
+            }
+        }
+    }
+
+    private func updateAppearance() {
+        if isPressed {
+            contentTintColor = isEmphasizedRow
+                ? NSColor(srgbRed: 0.08, green: 0.25, blue: 0.58, alpha: 1.0)
+                : NSColor(srgbRed: 0.0, green: 0.36, blue: 0.82, alpha: 1.0)
+        } else if isHovered {
+            contentTintColor = isEmphasizedRow
+                ? NSColor(srgbRed: 0.72, green: 0.89, blue: 1.0, alpha: 1.0)
+                : NSColor.systemBlue.withAlphaComponent(0.88)
+        } else {
+            contentTintColor = isEmphasizedRow
+                ? NSColor.white.withAlphaComponent(0.9)
+                : .secondaryLabelColor
+        }
+    }
+}
+
+/// 列表大小列可点击的 `--` 按钮：铺满整个「大小」列区域，平时右对齐显示灰色 `--`；
+/// 鼠标移入该行大小列时自动切换为右侧刷新/计算图标（浅蓝悬停、深蓝按下、手型光标），点击触发计算文件夹大小。
+private final class ClickableSizeDashButton: NSButton {
+    private var tracking: NSTrackingArea?
+    private let calcIcon = Theme.symbol("arrow.clockwise", size: 11.5, weight: .medium)
+    private var isHovered = false {
+        didSet {
+            guard oldValue != isHovered else { return }
+            needsDisplay = true
+        }
+    }
+    private var isPressed = false {
+        didSet {
+            guard oldValue != isPressed else { return }
+            needsDisplay = true
+        }
+    }
+    var isEmphasizedRow = false {
+        didSet { needsDisplay = true }
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        bezelStyle = .inline
+        isBordered = false
+        title = ""
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        NSCursor.pointingHand.set()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        NSCursor.arrow.set()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        isPressed = true
+        defer { isPressed = false }
+        guard let window else { return }
+        while true {
+            guard let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) else { break }
+            let local = convert(next.locationInWindow, from: nil)
+            let inside = bounds.contains(local)
+            isPressed = inside
+            if next.type == .leftMouseUp {
+                if inside, let action {
+                    sendAction(action, to: target)
+                }
+                break
+            }
+        }
+    }
+
+    override var isHidden: Bool {
+        didSet {
+            if isHidden {
+                isHovered = false
+                isPressed = false
+            }
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if isHovered || isPressed {
+            guard let icon = calcIcon else { return }
+            let tint: NSColor
+            if isPressed {
+                tint = isEmphasizedRow
+                    ? NSColor(srgbRed: 0.08, green: 0.25, blue: 0.58, alpha: 1.0)
+                    : NSColor(srgbRed: 0.0, green: 0.36, blue: 0.82, alpha: 1.0)
+            } else {
+                tint = isEmphasizedRow
+                    ? NSColor(srgbRed: 0.72, green: 0.89, blue: 1.0, alpha: 1.0)
+                    : NSColor.systemBlue.withAlphaComponent(0.9)
+            }
+            let tinted = icon.copy() as! NSImage
+            tinted.lockFocus()
+            tint.set()
+            NSRect(origin: .zero, size: tinted.size).fill(using: .sourceAtop)
+            tinted.unlockFocus()
+            tinted.isTemplate = false
+
+            let dim = tinted.size
+            let drawRect = NSRect(
+                x: bounds.maxX - dim.width - 1,
+                y: floor((bounds.height - dim.height) / 2),
+                width: dim.width,
+                height: dim.height
+            )
+            tinted.draw(in: drawRect)
+        } else {
+            let color: NSColor = isEmphasizedRow
+                ? NSColor.white.withAlphaComponent(0.85)
+                : .secondaryLabelColor
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 13),
+                .foregroundColor: color
+            ]
+            let str = NSAttributedString(string: "--", attributes: attrs)
+            let sz = str.size()
+            let pt = NSPoint(
+                x: bounds.maxX - sz.width - 1,
+                y: floor((bounds.height - sz.height) / 2)
+            )
+            str.draw(at: pt)
+        }
     }
 }

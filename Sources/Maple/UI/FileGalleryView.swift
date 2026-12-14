@@ -47,6 +47,7 @@ final class FileGalleryView: NSView {
     private let captionLabel = NSTextField(labelWithString: "")
     private var renameField: InlineRenameField?
     private var previewedURL: URL?
+    private var hasActivatedQLPreview = false
 
     // MARK: - 下方横向缩略图条
 
@@ -96,7 +97,9 @@ final class FileGalleryView: NSView {
     override var isHidden: Bool {
         didSet {
             if isHidden {
-                closePreviewView()
+                qlPreviewView?.previewItem = nil
+                previewedURL = nil
+                hasActivatedQLPreview = false
             } else if window != nil {
                 refreshStagePreview()
             }
@@ -105,11 +108,15 @@ final class FileGalleryView: NSView {
 
     func closePreviewView() {
         if let ql = qlPreviewView {
-            ql.close()
+            ql.previewItem = nil
+            if hasActivatedQLPreview && ql.window != nil && !ql.isHiddenOrHasHiddenAncestor {
+                ql.close()
+            }
             ql.removeFromSuperview()
             qlPreviewView = nil
         }
         previewedURL = nil
+        hasActivatedQLPreview = false
     }
 
     private func setup() {
@@ -497,7 +504,9 @@ final class FileGalleryView: NSView {
         guard !isHidden, window != nil else { return }
         let sel = selectedItems
         if sel.isEmpty {
-            closePreviewView()
+            qlPreviewView?.previewItem = nil
+            previewedURL = nil
+            hasActivatedQLPreview = false
             previewHost.isHidden = true
             multiSelectContainer.isHidden = true
             captionLabel.stringValue = ""
@@ -505,7 +514,9 @@ final class FileGalleryView: NSView {
         }
 
         if sel.count > 1 {
-            closePreviewView()
+            qlPreviewView?.previewItem = nil
+            previewedURL = nil
+            hasActivatedQLPreview = false
             previewHost.isHidden = true
             multiSelectContainer.isHidden = false
             multiSelectIcon.image = IconCache.shared.icon(for: sel[0])
@@ -536,6 +547,7 @@ final class FileGalleryView: NSView {
         } else if let created = QLPreviewView(frame: previewHost.bounds, style: .normal) {
             created.translatesAutoresizingMaskIntoConstraints = false
             created.autostarts = false
+            created.shouldCloseWithWindow = false
             previewHost.addSubview(created)
             NSLayoutConstraint.activate([
                 created.topAnchor.constraint(equalTo: previewHost.topAnchor),
@@ -549,6 +561,7 @@ final class FileGalleryView: NSView {
             return
         }
         ql.previewItem = item.url as NSURL
+        hasActivatedQLPreview = true
     }
 
     // MARK: - 舞台区域兜底接收拖拽

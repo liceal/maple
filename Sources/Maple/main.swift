@@ -733,7 +733,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func searchCurrentLocationAction() {
-        activeController?.openSearchPanel(isCurrentFolder: true)
+        pane()?.showInlineSearch()
     }
 
     @objc private func searchAction() {
