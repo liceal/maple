@@ -46,6 +46,7 @@ final class FileSearchEngine {
         let lowerPath: String
         let isDirectory: Bool
         let isPackage: Bool
+        let isHidden: Bool
         let size: Int64
         let modified: TimeInterval
         let depth: Int16
@@ -106,7 +107,7 @@ final class FileSearchEngine {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
         return base.appendingPathComponent("com.maple.app", isDirectory: true)
-            .appendingPathComponent("fast-index-v2.tsv")
+            .appendingPathComponent("fast-index-v3.tsv")
     }
 
     /// 当前索引磁盘缓存占用大小（字节）。
@@ -193,6 +194,7 @@ final class FileSearchEngine {
                                 lowerPath: path.lowercased(),
                                 isDirectory: isDirectory,
                                 isPackage: isPackage,
+                                isHidden: path.contains("/."),
                                 size: size,
                                 modified: modified,
                                 depth: depth))
@@ -212,11 +214,11 @@ final class FileSearchEngine {
             if let children = try? fm.contentsOfDirectory(
                 at: root,
                 includingPropertiesForKeys: [.isDirectoryKey, .isPackageKey],
-                options: [.skipsHiddenFiles]
+                options: []
             ) {
                 for child in children {
                     let name = child.lastPathComponent
-                    if Self.ignoredDirectoryNames.contains(name) { continue }
+                    if name == ".DS_Store" || Self.ignoredDirectoryNames.contains(name) { continue }
                     seeds.append(child)
                 }
             } else {
@@ -230,7 +232,7 @@ final class FileSearchEngine {
 
         DispatchQueue.concurrentPerform(iterations: seeds.count) { idx in
             let seed = seeds[idx]
-            let subEntries = self.ftsCollectEntries(rootURL: seed, maxDepth: 11, showHidden: false)
+            let subEntries = self.ftsCollectEntries(rootURL: seed, maxDepth: 11, showHidden: true)
             guard !subEntries.isEmpty else { return }
             bucketLock.lock()
             allEntries.append(contentsOf: subEntries)
@@ -325,7 +327,7 @@ final class FileSearchEngine {
             guard let pathPtr = entPtr.pointee.fts_path else { continue }
             let fullPath = String(cString: pathPtr)
             let name = (fullPath as NSString).lastPathComponent
-            if name.isEmpty || name == "." || name == ".." { continue }
+            if name.isEmpty || name == "." || name == ".." || name == ".DS_Store" { continue }
 
             // 隐藏文件/目录过滤（根自身若为隐藏目录则允许进入）
             if level > 0 && !showHidden && name.hasPrefix(".") {
@@ -368,6 +370,7 @@ final class FileSearchEngine {
                                 lowerPath: fullPath.lowercased(),
                                 isDirectory: isDir,
                                 isPackage: isPkg,
+                                isHidden: fullPath.contains("/."),
                                 size: fileSize,
                                 modified: mtime,
                                 depth: depth))
@@ -402,7 +405,7 @@ final class FileSearchEngine {
             for entry in snapshot {
                 if shouldAbort() { return }
                 guard entry.path.hasPrefix(prefix) else { continue }
-                if !showHidden && entry.name.hasPrefix(".") { continue }
+                if !showHidden && entry.isHidden { continue }
                 if matcher(entry.name) {
                     memHits.append(FileItem(
                         fastURL: URL(fileURLWithPath: entry.path),
@@ -447,7 +450,7 @@ final class FileSearchEngine {
                         String(cString: $0)
                     }
                 }
-                if name.isEmpty || name == "." || name == ".." { continue }
+                if name.isEmpty || name == "." || name == ".." || name == ".DS_Store" { continue }
 
                 if level > 0 && !showHidden && name.hasPrefix(".") {
                     if info == FTS_D { fts_set(fts, entPtr, FTS_SKIP) }
@@ -650,6 +653,7 @@ final class FileSearchEngine {
     private func parallelScoreSnapshot(_ snapshot: ContiguousArray<Entry>,
                                        pathPrefix: String?,
                                        tokens: [String],
+                                       showHidden: Bool,
                                        limit: Int) -> [Hit] {
         let count = snapshot.count
         guard count > 0 else { return [] }
@@ -670,6 +674,7 @@ final class FileSearchEngine {
 
                 for i in start..<end {
                     let entry = snapshot[i]
+                    if !showHidden && entry.isHidden { continue }
                     if let prefix = pathPrefix {
                         guard entry.path.hasPrefix(prefix) else { continue }
                     }
@@ -718,9 +723,11 @@ final class FileSearchEngine {
             let snapshot = self.entries
             self.lock.unlock()
 
+            let showHidden = AppSettings.showHidden
             let initialHits = self.parallelScoreSnapshot(snapshot,
                                                          pathPrefix: nil,
                                                          tokens: tokens,
+                                                         showHidden: showHidden,
                                                          limit: limit)
             let elapsedMs = (CFAbsoluteTimeGetCurrent() - startTime) * 1000.0
 
@@ -738,6 +745,7 @@ final class FileSearchEngine {
                 var merged = initialHits
 
                 for entry in spotEntries where !known.contains(entry.path) {
+                    if !showHidden && entry.isHidden { continue }
                     guard let score = Self.scoreEntry(entry, tokens: tokens, now: now) else { continue }
                     known.insert(entry.path)
                     merged.append(Hit(url: URL(fileURLWithPath: entry.path),
@@ -784,9 +792,11 @@ final class FileSearchEngine {
             let snapshot = self.entries
             self.lock.unlock()
 
+            let showHidden = AppSettings.showHidden
             let cachedHits = self.parallelScoreSnapshot(snapshot,
                                                         pathPrefix: prefix,
                                                         tokens: tokens,
+                                                        showHidden: showHidden,
                                                         limit: limit)
             let firstElapsedMs = (CFAbsoluteTimeGetCurrent() - startTime) * 1000.0
 
@@ -798,7 +808,6 @@ final class FileSearchEngine {
             }
 
             // 2. 实时穿透扫描：用 C 层 fts_open 扫描该文件夹，捕获新建或未进缓存的所有文件
-            let showHidden = AppSettings.showHidden
             let liveEntries = self.ftsCollectEntries(
                 rootURL: root,
                 maxDepth: 10,
@@ -813,6 +822,7 @@ final class FileSearchEngine {
             let liveHits = self.parallelScoreSnapshot(liveEntries,
                                                       pathPrefix: nil,
                                                       tokens: tokens,
+                                                      showHidden: showHidden,
                                                       limit: limit)
             let finalElapsedMs = (CFAbsoluteTimeGetCurrent() - startTime) * 1000.0
 
@@ -898,6 +908,7 @@ final class FileSearchEngine {
                      lowerPath: path.lowercased(),
                      isDirectory: isDir,
                      isPackage: isPkg,
+                     isHidden: path.contains("/."),
                      size: Int64(st.st_size),
                      modified: TimeInterval(st.st_mtimespec.tv_sec),
                      depth: depth)

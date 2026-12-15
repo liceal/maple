@@ -810,7 +810,7 @@ final class PaneView: NSView, NSMenuDelegate {
 
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self, !self.isInlineEditing, NSEvent.pressedMouseButtons == 0 else { return }
-            self.reload()
+            self.reloadIfDirectoryChanged()
         }
     }
 
@@ -926,8 +926,43 @@ final class PaneView: NSView, NSMenuDelegate {
         directoryWatcher = DirectoryWatcher(url: currentURL) { [weak self] in
             guard let self else { return }
             guard !self.isInlineEditing, NSEvent.pressedMouseButtons == 0 else { return }
-            self.reload()
+            self.reloadIfDirectoryChanged()
         }
+    }
+
+    /// 供后台目录监听与窗口切回前台调用：仅当当前目录文件列表实际发生变化时才刷新视图，
+    /// 避免深层子目录写入日志/缓存触发 FSEvents 导致列表反复 `reloadData()` 冲掉选中焦点。
+    private func reloadIfDirectoryChanged() {
+        guard !isSharedView, !isRecentsView, !isCleared, tagName == nil else { return }
+        let fresh = FileItem.contents(of: currentURL, showHidden: AppSettings.showHidden)
+        if Self.itemsHaveSameSnapshot(items, fresh) {
+            return
+        }
+        reload()
+    }
+
+    private static func itemsHaveSameSnapshot(_ lhs: [FileItem], _ rhs: [FileItem]) -> Bool {
+        guard lhs.count == rhs.count else { return false }
+        var map: [String: (Int64, Int64, Bool, [String])] = Dictionary(minimumCapacity: lhs.count)
+        for item in lhs {
+            map[item.url.standardizedFileURL.path] = (
+                item.size,
+                Int64(item.modified.timeIntervalSince1970),
+                item.isDirectory,
+                item.tags
+            )
+        }
+        for item in rhs {
+            let key = item.url.standardizedFileURL.path
+            guard let prev = map[key],
+                  prev.0 == item.size,
+                  prev.1 == Int64(item.modified.timeIntervalSince1970),
+                  prev.2 == item.isDirectory,
+                  prev.3 == item.tags else {
+                return false
+            }
+        }
+        return true
     }
 
     private static var hasPromptedTrashAlert = false
@@ -1696,9 +1731,23 @@ final class PaneView: NSView, NSMenuDelegate {
             } else {
                 navigate(to: item.url)
             }
-        } else {
-            NSWorkspace.shared.open(item.url)
+            return
         }
+        // 若是 macOS 替身文件（Finder Alias）且指向普通文件夹，直接在 Maple 中进入目标目录
+        if let vals = try? item.url.resourceValues(forKeys: [.isAliasFileKey]),
+           vals.isAliasFile == true,
+           let resolved = try? URL(resolvingAliasFileAt: item.url, options: .withoutUI),
+           let targetVals = try? resolved.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey]),
+           targetVals.isDirectory == true,
+           targetVals.isPackage != true {
+            if NSEvent.modifierFlags.contains(.command) {
+                openNewTab(url: resolved, select: true)
+            } else {
+                navigate(to: resolved)
+            }
+            return
+        }
+        NSWorkspace.shared.open(item.url)
     }
 
     // MARK: - 窗格内多标签页（方案 B：每窗格独立标签）
@@ -3215,6 +3264,18 @@ final class PaneView: NSView, NSMenuDelegate {
         }
     }
 
+    @objc func contextMakeAlias() {
+        let targets = effectiveContextItems
+        contextTargetItems.removeAll()
+        let urls = targets.map { $0.url }
+        guard !urls.isEmpty else { return }
+        let created = FileOperations.makeAlias(urls: urls)
+        if !created.isEmpty {
+            reload()
+            select(urls: Set(created))
+        }
+    }
+
     /// 压缩选中的文件/文件夹
     @objc func contextCompress() {
         let targets = effectiveContextItems
@@ -3453,6 +3514,10 @@ final class PaneView: NSView, NSMenuDelegate {
                 let dupItem = add(menu, "复制", #selector(contextDuplicate))
                 dupItem.keyEquivalent = "d"
                 dupItem.keyEquivalentModifierMask = [.command]
+
+                let aliasItem = add(menu, "制作替身", #selector(contextMakeAlias))
+                aliasItem.keyEquivalent = "a"
+                aliasItem.keyEquivalentModifierMask = [.control, .command]
             }
 
             menu.addItem(.separator())

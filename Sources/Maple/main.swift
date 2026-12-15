@@ -448,6 +448,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(fileMenu, "新建文件夹", #selector(newFolderAction), "n", [.command, .shift])
         add(fileMenu, "重命名", #selector(renameAction), "", [])
         add(fileMenu, "制作副本", #selector(duplicateAction), "d", [.command])
+        add(fileMenu, "制作替身", #selector(makeAliasAction), "a", [.control, .command])
         add(fileMenu, "移到废纸篓", #selector(trashAction), "\u{8}", [.command])
         add(fileMenu, "立即删除…", #selector(permanentDeleteAction), "\u{8}", [.command, .option])
         fileMenu.addItem(.separator())
@@ -600,7 +601,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if menuItem.action == #selector(quitAppAction) || menuItem.action == #selector(NSApplication.terminate(_:)) {
             return true
         }
-        if menuItem.action == #selector(copy(_:)) || menuItem.action == #selector(cut(_:)) || menuItem.action == #selector(duplicateAction) {
+        if menuItem.action == #selector(copy(_:)) || menuItem.action == #selector(cut(_:)) || menuItem.action == #selector(duplicateAction) || menuItem.action == #selector(makeAliasAction) {
             if let _ = NSApp.keyWindow?.firstResponder as? NSText { return true }
             return !(pane()?.currentSelection().isEmpty ?? true)
         }
@@ -614,6 +615,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func pane() -> PaneView? { activeController?.pane() }
 
     @objc func duplicateAction() { pane()?.contextDuplicate() }
+    @objc func makeAliasAction() { pane()?.contextMakeAlias() }
 
     @objc func copy(_ sender: Any?) {
         if let editor = NSApp.keyWindow?.firstResponder as? NSText {

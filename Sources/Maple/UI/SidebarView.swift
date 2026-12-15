@@ -864,7 +864,8 @@ final class SidebarView: NSView {
                 }
             }
             if AppSettings.isFavorite(home) {
-                favorites.children.append(SidebarNode(kind: .folder, title: "主目录".localized, url: home, symbol: "house.fill", category: .favorites))
+                let homeTitle = home.lastPathComponent.isEmpty ? "主目录".localized : home.lastPathComponent
+                favorites.children.append(SidebarNode(kind: .folder, title: homeTitle, url: home, symbol: "house.fill", category: .favorites))
             }
             let appURL = URL(fileURLWithPath: "/Applications")
             if AppSettings.isFavorite(appURL) {
@@ -1128,10 +1129,11 @@ final class SidebarView: NSView {
             ))
         }
         let homeId = home.standardizedFileURL.path
+        let homeTitle = home.lastPathComponent.isEmpty ? "主目录".localized : home.lastPathComponent
         favItems.append(SidebarConfigurableItem(
             category: .favorites,
             itemId: homeId,
-            title: "主目录".localized,
+            title: homeTitle,
             icon: symbolIcon("house.fill"),
             dotColor: nil,
             isVisible: AppSettings.isFavorite(home) && AppSettings.isSidebarItemVisible(id: homeId, in: .favorites),

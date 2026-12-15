@@ -433,6 +433,42 @@ enum FileOperations {
         return results
     }
 
+    /// 为选中的文件/文件夹制作 macOS 原生替身（Finder Alias），命名与访达一致并自动避重。
+    static func makeAlias(urls: [URL]) -> [URL] {
+        var results: [URL] = []
+        let fm = FileManager.default
+        let aliasSuffix = "替身".localized
+        for url in urls {
+            let dir = url.deletingLastPathComponent()
+            let name = url.lastPathComponent
+            var candidateName = "\(name) \(aliasSuffix)"
+            var dest = dir.appendingPathComponent(candidateName)
+            var counter = 2
+            while fm.fileExists(atPath: dest.path) {
+                candidateName = "\(name) \(aliasSuffix) \(counter)"
+                dest = dir.appendingPathComponent(candidateName)
+                counter += 1
+            }
+
+            do {
+                let bookmark = try url.bookmarkData(
+                    options: .suitableForBookmarkFile,
+                    includingResourceValuesForKeys: nil,
+                    relativeTo: nil
+                )
+                try URL.writeBookmarkData(bookmark, to: dest)
+                results.append(dest)
+            } catch {
+                NSLog("[Maple MakeAlias] Failed to create alias for \(url.path): \(error)")
+            }
+        }
+        if !results.isEmpty {
+            playFileAddedSound()
+            NotificationCenter.default.post(name: .filesDidChangeOnDisk, object: nil)
+        }
+        return results
+    }
+
     // MARK: - 压缩与解压缩（Compress & Decompress）
 
     /// 判断指定文件是否是压缩包

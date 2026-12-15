@@ -51,8 +51,42 @@ jobs:
           python3 -m pip install Pillow
           brew install create-dmg || true
 
+      - name: Import Code Signing Certificate
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          set +x
+          if [ -n "$MACOS_CERT_P12" ] && [ -n "$MACOS_CERT_PASSWORD" ] && [ -n "$APPLE_SIGNING_IDENTITY" ]; then
+            KEYCHAIN_PATH="$RUNNER_TEMP/build.keychain-db"
+            KEYCHAIN_PASS=$(openssl rand -base64 24)
+            CERT_PATH="$RUNNER_TEMP/maple_cert.p12"
+            trap 'rm -f "$CERT_PATH"' EXIT
+
+            echo "$MACOS_CERT_P12" | base64 --decode > "$CERT_PATH"
+            security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security import "$CERT_PATH" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security list-keychains -d user -s "$KEYCHAIN_PATH"
+
+            echo "HAS_SIGNING_CERT=true" >> "$GITHUB_ENV"
+            echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+            echo "Developer ID signing enabled."
+          else
+            echo "HAS_SIGNING_CERT=false" >> "$GITHUB_ENV"
+            echo "No signing certificate secrets found; falling back to ad-hoc signing."
+          fi
+
       - name: Build Application and DMGs
         shell: bash
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
         run: |
           set -euo pipefail
           swift build -c release --arch arm64 --arch x86_64 --disable-sandbox --product Maple
@@ -124,7 +158,11 @@ jobs:
           PLIST
 
             xattr -cr "$app" 2>/dev/null || true
-            codesign --force --deep --sign - "$app"
+            if [ "${HAS_SIGNING_CERT:-false}" = "true" ]; then
+              codesign --force --deep --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$app"
+            else
+              codesign --force --deep --sign - "$app"
+            fi
             codesign --verify --deep --strict "$app"
 
             rm -f "$dmg"
@@ -147,10 +185,30 @@ jobs:
               ln -s /Applications "$stage/Applications"
               hdiutil create -srcfolder "$stage" -volname "Maple" -format UDZO -imagekey zlib-level=9 "$dmg" -quiet
             fi
+
+            if [ "${HAS_SIGNING_CERT:-false}" = "true" ]; then
+              codesign --force --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$dmg"
+              if [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ] && [ -n "${APPLE_APP_SPECIFIC_PASSWORD:-}" ]; then
+                echo "Submitting $dmg for Apple notarization..."
+                xcrun notarytool submit "$dmg" \
+                  --apple-id "$APPLE_ID" \
+                  --team-id "$APPLE_TEAM_ID" \
+                  --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+                  --wait
+                xcrun stapler staple "$dmg"
+              else
+                echo "Skipping notarization (APPLE_ID / APPLE_TEAM_ID / APPLE_APP_SPECIFIC_PASSWORD not all set)."
+              fi
+            fi
           }
 
           package_dmg arm64
           package_dmg x86_64
+
+      - name: Clean Up Keychain
+        if: always() && env.HAS_SIGNING_CERT == 'true'
+        run: |
+          security delete-keychain "$KEYCHAIN_PATH" 2>/dev/null || true
 
       - name: Generate Checksums
         run: |

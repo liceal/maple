@@ -112,7 +112,7 @@ final class FileListView: NSView {
     var iconSize: CGFloat = AppSettings.listIconSize {
         didSet {
             guard oldValue != iconSize else { return }
-            outline.reloadData()
+            reloadDataPreservingSelection()
         }
     }
 
@@ -120,7 +120,7 @@ final class FileListView: NSView {
         self.iconSize = iconSize
         self.rowHeight = ViewLayoutMetrics.List.rowHeight(for: iconSize)
         outline.rowHeight = self.rowHeight
-        outline.reloadData()
+        reloadDataPreservingSelection()
     }
 
     /// 用户勾选要显示的列（按固定顺序排列）。
@@ -280,7 +280,7 @@ final class FileListView: NSView {
     var showPathBaseURL: URL? {
         didSet {
             guard oldValue?.standardizedFileURL.path != showPathBaseURL?.standardizedFileURL.path else { return }
-            outline.reloadData()
+            reloadDataPreservingSelection()
         }
     }
 
@@ -318,9 +318,8 @@ final class FileListView: NSView {
             }
         }
         if previous != columns {
-            // 列集合变了：让复用的单元格按新列数重排
-            outline.reloadData()
-            restoreExpansion()
+            // 列集合变了：让复用的单元格按新列数重排，同时保留当前选中态
+            reloadDataPreservingSelection()
         }
         // 窗口变宽变窄时列位置会变，行内内容要跟着重排
         relayoutVisibleCells()
@@ -344,7 +343,7 @@ final class FileListView: NSView {
         didSet {
             guard oldValue != rowHeight else { return }
             outline.rowHeight = rowHeight
-            outline.reloadData()
+            reloadDataPreservingSelection()
         }
     }
 
@@ -454,7 +453,7 @@ final class FileListView: NSView {
                 rowView.needsDisplay = true
             }
             self.outline.needsDisplay = true
-            self.outline.reloadData()
+            self.reloadDataPreservingSelection()
         }
 
         header.translatesAutoresizingMaskIntoConstraints = false
@@ -807,6 +806,17 @@ final class FileListView: NSView {
 
     private func selectedURLs() -> Set<URL> { Set(selectedItems.map { $0.url }) }
 
+    private func reloadDataPreservingSelection() {
+        let previous = selectedURLs()
+        let wasFirstResponder = (window?.firstResponder === outline)
+        outline.reloadData()
+        restoreExpansion()
+        restoreSelection(previous)
+        if wasFirstResponder, let window, window.firstResponder !== outline {
+            window.makeFirstResponder(outline)
+        }
+    }
+
     private func restoreSelection(_ urls: Set<URL>) {
         guard !urls.isEmpty else { return }
         selectRows(matching: urls)
@@ -924,8 +934,7 @@ final class FileListView: NSView {
     /// 排序变化后丢弃已读子目录，重新按新规则读取。
     private func invalidateChildren() {
         clearChildren(topLevel.compactMap { $0 as? FileNode })
-        outline.reloadData()
-        restoreExpansion()
+        reloadDataPreservingSelection()
     }
 
     private func clearChildren(_ nodes: [FileNode]) {
@@ -1026,8 +1035,7 @@ final class FileListView: NSView {
         header.apply(layout: columnLayout, sort: sortField, ascending: ascending)
         dividerLayer.scrollOffsetX = offsetX
         dividerLayer.apply(layout: columnLayout)
-        outline.reloadData()
-        restoreExpansion()
+        reloadDataPreservingSelection()
     }
 
     // MARK: - 列宽拖拽与双击自适应
