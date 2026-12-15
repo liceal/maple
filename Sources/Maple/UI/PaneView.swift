@@ -188,11 +188,15 @@ final class PaneView: NSView, NSMenuDelegate {
     var isTagView: Bool { tagName != nil || isAllTagsMode }
     /// iCloud「共享」虚拟视图：实时列出所有 iCloud 协作共享项目。
     private let sharedSearch = SharedFilesSearch()
+    private var sharedRequestGeneration: Int = 0
     private(set) var isSharedView: Bool = false
     private let recentsSearch = RecentFilesSearch()
+    private var recentsRequestGeneration: Int = 0
     private(set) var isRecentsView: Bool = false
     /// 是否处于被清空未选中状态（例如所选标签被删除）
     private(set) var isCleared: Bool = false
+    /// 是否处于非真实目录的虚拟视图（标签 / 所有标签 / 共享 / 最近使用 / 已清空）
+    private var isVirtualView: Bool { isTagView || isSharedView || isRecentsView || isCleared }
     private var tagPopover: NSPopover?
     var onRequestDeleteTag: ((String) -> Void)?
 
@@ -844,10 +848,10 @@ final class PaneView: NSView, NSMenuDelegate {
     // MARK: - 数据加载
 
     func navigate(to url: URL, recordHistory: Bool = true) {
-        let wasTagOrCleared = isTagView || isCleared
+        let wasVirtual = isVirtualView
         leaveTagMode()
         let target = url.standardizedFileURL
-        guard wasTagOrCleared || target.path != currentURL.standardizedFileURL.path || items.isEmpty else { return }
+        guard wasVirtual || target.path != currentURL.standardizedFileURL.path || items.isEmpty else { return }
         // 历史由 refreshPathBar → applyPathBarLocation 统一记录，这里只负责切换目录
         let departing = currentURL.standardizedFileURL
         saveInlineSearchSnapshot(for: departing)
@@ -912,7 +916,7 @@ final class PaneView: NSView, NSMenuDelegate {
     }
 
     private func updateDirectoryWatcher() {
-        guard !isTagView, !isCleared, currentURL.isFileURL else {
+        guard !isVirtualView, currentURL.isFileURL else {
             directoryWatcher?.stop()
             directoryWatcher = nil
             return
@@ -1171,6 +1175,7 @@ final class PaneView: NSView, NSMenuDelegate {
         leaveTagMode()
         isCleared = false
         isSharedView = true
+        updateDirectoryWatcher()
         restoreGroupModeForCurrentScope()
         activate()
         items = []
@@ -1180,8 +1185,10 @@ final class PaneView: NSView, NSMenuDelegate {
         refreshPathBar()
         updateNavigationButtons()
         updateStatus()
+        sharedRequestGeneration &+= 1
+        let expectedGen = sharedRequestGeneration
         sharedSearch.start { [weak self] found in
-            guard let self, self.isSharedView else { return }
+            guard let self, self.isSharedView, self.sharedRequestGeneration == expectedGen else { return }
             self.items = found
             self.emptyLabel.stringValue = "没有共享项目".localized
             self.emptyLabel.isHidden = !self.items.isEmpty
@@ -1192,6 +1199,7 @@ final class PaneView: NSView, NSMenuDelegate {
 
     private func leaveSharedMode() {
         guard isSharedView else { return }
+        sharedRequestGeneration &+= 1
         sharedSearch.stop()
         isSharedView = false
         pathBar.clearBadge()
@@ -1204,6 +1212,7 @@ final class PaneView: NSView, NSMenuDelegate {
         leaveTagMode()
         isCleared = false
         isRecentsView = true
+        updateDirectoryWatcher()
         restoreGroupModeForCurrentScope()
         activate()
         items = []
@@ -1213,8 +1222,10 @@ final class PaneView: NSView, NSMenuDelegate {
         refreshPathBar()
         updateNavigationButtons()
         updateStatus()
+        recentsRequestGeneration &+= 1
+        let expectedGen = recentsRequestGeneration
         recentsSearch.start { [weak self] found in
-            guard let self, self.isRecentsView else { return }
+            guard let self, self.isRecentsView, self.recentsRequestGeneration == expectedGen else { return }
             self.items = found
             self.emptyLabel.stringValue = "没有最近使用的项目".localized
             self.emptyLabel.isHidden = !self.items.isEmpty
@@ -1225,6 +1236,7 @@ final class PaneView: NSView, NSMenuDelegate {
 
     private func leaveRecentsMode() {
         guard isRecentsView else { return }
+        recentsRequestGeneration &+= 1
         recentsSearch.stop()
         isRecentsView = false
         pathBar.clearBadge()
@@ -1450,7 +1462,7 @@ final class PaneView: NSView, NSMenuDelegate {
     // MARK: - 窗口级统一拖拽分发接口
 
     private func resolveDropURL(atWindowPoint windowPoint: NSPoint, showHighlight: Bool) -> URL? {
-        guard !isTagView && !isSharedView && !isCleared else {
+        guard !isVirtualView else {
             handleWindowDragExited()
             return nil
         }
@@ -1554,7 +1566,7 @@ final class PaneView: NSView, NSMenuDelegate {
         columnView.isHidden = viewMode != .columns
         listAndIconContainer.isHidden = viewMode == .columns
         syncAllTagsColumnVisibility()
-        pathBar.isColumnMode = viewMode == .columns && !isTagView
+        pathBar.isColumnMode = viewMode == .columns && !isVirtualView
         sizeSlider.configure(for: viewMode)
         switch viewMode {
         case .list:
@@ -1567,8 +1579,8 @@ final class PaneView: NSView, NSMenuDelegate {
             galleryView.update(sections: sections)
             galleryView.focus()
         case .columns:
-            if isTagView || isSharedView || isCleared {
-                columnView.refreshWithCustomItems(items, sort: sortField, ascending: ascending, group: groupMode)
+            if isVirtualView || isInlineSearchActiveFilter {
+                columnView.refreshWithCustomItems(effectiveDisplayedItems(), sort: sortField, ascending: ascending, group: groupMode)
             } else {
                 columnView.refresh(root: currentURL, sort: sortField, ascending: ascending, group: groupMode)
             }
@@ -1599,8 +1611,8 @@ final class PaneView: NSView, NSMenuDelegate {
     }
 
     private func updateStatus() {
-        // 分栏模式下统计当前活动列（标签视图下直接统计标签匹配项数）
-        let count = (viewMode == .columns && !isTagView && !isCleared) ? columnView.activeColumnItemCount : items.count
+        // 分栏模式下统计当前活动列（虚拟视图或搜索过滤下直接统计可见条目数）
+        let count = (viewMode == .columns && !isVirtualView && !isInlineSearchActiveFilter) ? columnView.activeColumnItemCount : effectiveDisplayedItems().count
         let selection = currentSelection()
         let selected = selection.count
         if selected > 0 {
@@ -2045,9 +2057,9 @@ final class PaneView: NSView, NSMenuDelegate {
     }
 
     /// 是否还有可后退的位置（工具栏箭头用；标签视图、所有标签视图与共享视图无地址位置，不提供前进后退）。
-    var canGoBack: Bool { !isTagView && !isSharedView && !isRecentsView && !isCleared && !backStack.isEmpty }
+    var canGoBack: Bool { !isVirtualView && !backStack.isEmpty }
     /// 是否还有可前进的位置（工具栏箭头用；标签视图、所有标签视图与共享视图无地址位置，不提供前进后退）。
-    var canGoForward: Bool { !isTagView && !isSharedView && !isRecentsView && !isCleared && !forwardStack.isEmpty }
+    var canGoForward: Bool { !isVirtualView && !forwardStack.isEmpty }
 
     /// 恢复上次的显示方式（不改写全局默认）。
     func restoreViewMode(_ mode: ViewMode) {
@@ -2142,7 +2154,7 @@ final class PaneView: NSView, NSMenuDelegate {
 
     /// 图标/列表视图下是否允许右滑回退：标签视图下始终禁止；常规目录下优先走后退历史，若无历史但非根目录则可右滑回到上一级父目录。
     private var canSwipeBackInIconView: Bool {
-        guard !isTagView && !isCleared else { return false }
+        guard !isVirtualView else { return false }
         if canGoBack { return true }
         let base = currentURL.standardizedFileURL
         let parentPath = (base.path as NSString).deletingLastPathComponent
@@ -2151,7 +2163,7 @@ final class PaneView: NSView, NSMenuDelegate {
 
     /// 图标/列表视图触摸板右滑回退：有后退历史时执行浏览器式后退；无后退历史时直接退回上一级父文件夹（并将原目录压入前进栈，支持左滑前进回来）。
     private func swipeBackInIconView() {
-        guard !isTagView && !isCleared else { return }
+        guard !isVirtualView else { return }
         if canGoBack {
             goBack()
             return
@@ -2534,9 +2546,9 @@ final class PaneView: NSView, NSMenuDelegate {
 
         menu.addItem(.separator())
         let newFolder = add(menu, "新建文件夹", #selector(createFolder))
-        newFolder.isEnabled = !isTagView
+        newFolder.isEnabled = !isVirtualView
         let newFile = add(menu, "新建文件", #selector(createFile))
-        newFile.isEnabled = !isTagView
+        newFile.isEnabled = !isVirtualView
 
         menu.addItem(.separator())
 
@@ -2622,7 +2634,7 @@ final class PaneView: NSView, NSMenuDelegate {
     // MARK: - 文件操作
 
     @objc func createFolder() {
-        guard tagName == nil && !isSharedView else { NSSound.beep(); return }
+        guard !isVirtualView else { NSSound.beep(); return }
         let dir = activeDirectoryURL
         let base = "未命名文件夹"
         var candidate = base
@@ -2652,7 +2664,7 @@ final class PaneView: NSView, NSMenuDelegate {
     }
 
     @objc func createFile() {
-        guard tagName == nil else { NSSound.beep(); return }
+        guard !isVirtualView else { NSSound.beep(); return }
         let target = uniqueDestination(for: "未命名文件.txt").standardizedFileURL
         do {
             try Data().write(to: target)
@@ -3111,7 +3123,7 @@ final class PaneView: NSView, NSMenuDelegate {
     }
 
     var hasPasteableFiles: Bool {
-        guard !isTagView && !isSharedView && !isCleared else { return false }
+        guard !isVirtualView else { return false }
         return !pasteboardFileURLs().isEmpty || FileOperations.hasPasteboardImage()
     }
 
@@ -3138,7 +3150,7 @@ final class PaneView: NSView, NSMenuDelegate {
     }
 
     @objc func paste(_ sender: Any? = nil) {
-        guard !isTagView && !isSharedView && !isCleared else { NSSound.beep(); return }
+        guard !isVirtualView else { NSSound.beep(); return }
         let urls = pasteboardFileURLs()
         let targetDir = activeDirectoryURL
 
@@ -3579,7 +3591,7 @@ final class PaneView: NSView, NSMenuDelegate {
                 add(menu, "清倒废纸篓", #selector(emptyTrashAction))
                 menu.addItem(.separator())
                 #endif
-            } else if tagName == nil {
+            } else if !isVirtualView {
                 add(menu, "新建文件夹", #selector(createFolder))
                 add(menu, "新建文件", #selector(createFile))
                 menu.addItem(.separator())
