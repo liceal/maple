@@ -444,12 +444,15 @@ final class FileSearchEngine {
                 if info == FTS_DP || info == FTS_DC || info == FTS_DNR || info == FTS_ERR || info == FTS_NS {
                     continue
                 }
-                // 直接读取 fts_name（无 NSString 桥接与全路径构造开销），仅匹配命中后再构造 fullPath
-                let name = withUnsafePointer(to: &entPtr.pointee.fts_name) { ptr in
-                    ptr.withMemoryRebound(to: CChar.self, capacity: Int(entPtr.pointee.fts_namelen) + 1) {
-                        String(cString: $0)
-                    }
+                guard let pathPtr = entPtr.pointee.fts_path else { continue }
+                // 直接在堆上的 fts_path 上用 C 的 strrchr 取文件名（避免对柔性数组 fts_name 取栈拷贝地址触发 ARM64 未定义行为）
+                let namePtr: UnsafePointer<CChar>
+                if let slash = strrchr(pathPtr, Int32(UInt8(ascii: "/"))) {
+                    namePtr = UnsafePointer(slash).advanced(by: 1)
+                } else {
+                    namePtr = UnsafePointer(pathPtr)
                 }
+                let name = String(cString: namePtr)
                 if name.isEmpty || name == "." || name == ".." || name == ".DS_Store" { continue }
 
                 if level > 0 && !showHidden && name.hasPrefix(".") {
@@ -471,7 +474,6 @@ final class FileSearchEngine {
                 if level == 0 && isDir && !isPkg { continue }
 
                 guard matcher(name) else { continue }
-                guard let pathPtr = entPtr.pointee.fts_path else { continue }
                 let fullPath = String(cString: pathPtr)
 
                 var fileSize: Int64 = 0
@@ -851,7 +853,13 @@ final class FileSearchEngine {
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
+        generationLock.lock()
+        let prevProc = metadataProcess
         metadataProcess = process
+        generationLock.unlock()
+        if let prevProc, prevProc.isRunning {
+            prevProc.terminate()
+        }
 
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self else { return }
@@ -920,9 +928,12 @@ final class FileSearchEngine {
     }
 
     private func cancelSpotlight() {
-        if let proc = metadataProcess, proc.isRunning {
+        generationLock.lock()
+        let proc = metadataProcess
+        metadataProcess = nil
+        generationLock.unlock()
+        if let proc, proc.isRunning {
             proc.terminate()
         }
-        metadataProcess = nil
     }
 }

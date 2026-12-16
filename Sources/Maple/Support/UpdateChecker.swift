@@ -8,7 +8,7 @@ public final class UpdateChecker: NSObject {
         if let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, !ver.isEmpty {
             return ver
         }
-        return "1.2.5-beta.1"
+        return "1.2.6-beta.1"
     }
 
     private let repoOwner = "liceal"

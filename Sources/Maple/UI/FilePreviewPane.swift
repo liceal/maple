@@ -155,11 +155,11 @@ struct FileMetadataEngine {
                 let header = handle.readData(ofLength: 8)
                 try? handle.close()
                 if header.count >= 8 {
-                    let magic = header.subdata(in: 0..<4).withUnsafeBytes { $0.load(as: UInt32.self) }
+                    let magic = header.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 0, as: UInt32.self) }
                     if magic == 0xbebafeca || magic == 0xcafebabe {
                         extended.append(("架构".localized, "通用".localized))
                     } else if magic == 0xfeedfacf || magic == 0xcffaedfe {
-                        let cpuType = header.subdata(in: 4..<8).withUnsafeBytes { $0.load(as: Int32.self) }
+                        let cpuType = header.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 4, as: Int32.self) }
                         if cpuType == 0x0100000C || cpuType == 12 {
                             extended.append(("架构".localized, "Apple 芯片".localized))
                         } else if cpuType == 0x01000007 || cpuType == 7 {
