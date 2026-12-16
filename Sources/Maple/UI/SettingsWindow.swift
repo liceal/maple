@@ -47,6 +47,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTableViewDat
     private var defaultManagerStatusLabel = NSTextField(labelWithString: "")
     private var setDefaultManagerBtn = NSButton()
     private var restoreFinderBtn = NSButton()
+    private var fileViewerPopUp: NSPopUpButton?
     private var externalOpenRadios: [NSButton] = []
 
     // MARK: - 权限管理控件
@@ -460,6 +461,24 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTableViewDat
 
         let defManagerRow = makeControlRow(label: "默认管理器：".localized, labelWidth: labelWidth, views: [setDefBtn, restoreBtn, defaultManagerStatusLabel, helpBtn])
         stack.addArrangedSubview(defManagerRow)
+
+        // “在访达中显示”使用：[访达 / Maple]（对标 QSpace Pro，独立控制全局 NSFileViewer）
+        let viewerPopUp = NSPopUpButton()
+        viewerPopUp.addItems(withTitles: ["访达".localized, "Maple"])
+        viewerPopUp.target = self
+        viewerPopUp.action = #selector(fileViewerSelectionChanged(_:))
+        viewerPopUp.widthAnchor.constraint(greaterThanOrEqualToConstant: 110).isActive = true
+        self.fileViewerPopUp = viewerPopUp
+        updateDefaultManagerStatus()
+
+        let viewerRow = makeControlRow(label: "在访达中显示：".localized, labelWidth: labelWidth, views: [viewerPopUp])
+        stack.addArrangedSubview(viewerRow)
+
+        let viewerHint = NSTextField(wrappingLabelWithString: "选择 Maple 后，第三方应用调用“在访达中显示”时由 Maple 打开（已运行的应用需重启生效）。".localized)
+        viewerHint.font = .systemFont(ofSize: 11)
+        viewerHint.textColor = .tertiaryLabelColor
+        let viewerHintRow = makeControlRow(label: "", labelWidth: labelWidth, views: [viewerHint])
+        stack.addArrangedSubview(viewerHintRow)
         #endif
 
         // 外部打开时：在新标签页打开 / 在新独立窗口打开
@@ -1717,10 +1736,19 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTableViewDat
         updateDefaultManagerStatus()
     }
 
+    @objc private func fileViewerSelectionChanged(_ sender: NSPopUpButton) {
+        if sender.indexOfSelectedItem == 1 {
+            DefaultFileManager.setFileViewerAsMaple()
+        } else {
+            DefaultFileManager.restoreFinderFileViewer()
+        }
+        updateDefaultManagerStatus()
+    }
+
     @objc private func showDefaultManagerHelp(_ sender: NSButton) {
         let alert = NSAlert()
         alert.messageText = "默认文件管理器生效说明".localized
-        alert.informativeText = "• 支持直接接管打开的场景：\n  1. 终端命令行运行 open 命令（例如 open . 或 open ~/Downloads）；\n  2. Spotlight（聚焦搜索）或 Raycast 等启动器搜索文件夹后回车打开；\n  3. 系统任意文件/文件夹上右键「打开方式」选择 Maple。\n\n• 受 macOS 系统机制限制的场景：\n  1. 桌面双击文件夹图标：桌面是访达的私有画布，由访达硬编码直接打开；\n  2. Chrome、微信等软件内点击“在访达中显示”：调用了系统硬绑定访达的专用接口，仍由原生访达打开。".localized
+        alert.informativeText = "• 「默认管理器」接管的场景：\n  1. 终端命令行运行 open 命令（例如 open . 或 open ~/Downloads）；\n  2. Spotlight（聚焦搜索）或 Raycast 等启动器搜索文件夹后回车打开；\n  3. 系统任意文件/文件夹上右键「打开方式」选择 Maple。\n\n• 「在访达中显示」接管的场景：\n  切换为 Maple 后，Chrome、VS Code 等第三方应用调用“在访达中显示”时将由 Maple 打开并定位该文件；已运行的第三方应用需重启后生效，若个别沙盒应用异常可随时切回“访达”。\n\n• 受 macOS 系统机制限制的场景：\n  桌面双击文件夹图标仍由系统访达打开（桌面属于访达私有画布）。".localized
         alert.alertStyle = .informational
         alert.addButton(withTitle: "好".localized)
         alert.beginSheetModal(for: window, completionHandler: nil)
@@ -1728,6 +1756,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTableViewDat
 
     private func updateDefaultManagerStatus() {
         let isMaple = DefaultFileManager.isMapleDefault
+        let isMapleViewer = DefaultFileManager.isMapleFileViewer
         if isMaple {
             defaultManagerStatusLabel.stringValue = "● 已设为默认".localized
             defaultManagerStatusLabel.textColor = .systemGreen
@@ -1737,8 +1766,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTableViewDat
             defaultManagerStatusLabel.stringValue = "○ 默认是系统访达".localized
             defaultManagerStatusLabel.textColor = .secondaryLabelColor
             setDefaultManagerBtn.isEnabled = true
-            restoreFinderBtn.isEnabled = false
+            restoreFinderBtn.isEnabled = isMapleViewer
         }
+        fileViewerPopUp?.selectItem(at: isMapleViewer ? 1 : 0)
     }
 
     @objc private func externalOpenRadioSelected(_ sender: NSButton) {
