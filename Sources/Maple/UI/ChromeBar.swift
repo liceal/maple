@@ -14,6 +14,7 @@ final class ChromeBar: NSView {
     let newFolderButton = SquareToolbarButton()
     let terminalButton = SquareToolbarButton()
     let searchButton = SquareToolbarButton()
+    let cleanerButton = SquareToolbarButton()
     let moreButton = SquareToolbarButton()
     let layoutButton = SquareToolbarButton()
 
@@ -38,6 +39,9 @@ final class ChromeBar: NSView {
         searchButton.image = Theme.symbol("magnifyingglass", size: 15)
         searchButton.toolTip = "搜索文件（全局搜索 ⇧⌘F，当前位置 ⌘F）".localized
 
+        cleanerButton.image = Theme.broomImage(size: 15.5)
+        cleanerButton.toolTip = "空间清理".localized
+
         moreButton.image = Theme.moreMenuImage()
         moreButton.toolTip = "更多：新建、排序、分组与显示选项".localized
 
@@ -47,7 +51,7 @@ final class ChromeBar: NSView {
         navView.translatesAutoresizingMaskIntoConstraints = false
         layoutButton.translatesAutoresizingMaskIntoConstraints = false
 
-        let group = NSStackView(views: [newFolderButton, terminalButton, viewModeView, groupModeView, searchButton, moreButton])
+        let group = NSStackView(views: [newFolderButton, terminalButton, viewModeView, groupModeView, searchButton, cleanerButton, moreButton])
         group.translatesAutoresizingMaskIntoConstraints = false
         group.orientation = .horizontal
         group.alignment = .centerY

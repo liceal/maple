@@ -80,11 +80,46 @@ final class BundleSizeCache {
         calculateCancellableDirectorySize(at: url, shouldCancel: nil) ?? 0
     }
 
-    /// 递归计算某个目录或包的大小（字节），支持中途取消。
+    private static let sfDatalessFlag: UInt32 = 0x40000000
+
+    /// 判断文件/目录是否为云盘未下载到本地的占位项（dataless stub），避免扫描/计算体积时触发自动下载
+    static func isCloudDataless(url: URL, resourceValues: URLResourceValues? = nil) -> Bool {
+        if resourceValues?.ubiquitousItemDownloadingStatus == .notDownloaded {
+            return true
+        }
+        // 快路径：普通本地已分配磁盘块的文件或非云盘目录下的目录无需逐项执行 lstat 系统调用
+        if let vals = resourceValues, vals.isUbiquitousItem != true {
+            if vals.isRegularFile == true, (vals.totalFileAllocatedSize ?? 0) > 0 {
+                return false
+            }
+            if vals.isDirectory == true {
+                let p = url.path
+                if !p.contains("/CloudStorage/") && !p.contains("/Mobile Documents/") {
+                    return false
+                }
+            }
+        }
+        var st = stat()
+        if lstat(url.path, &st) == 0 && (st.st_flags & sfDatalessFlag) != 0 {
+            return true
+        }
+        if resourceValues?.isUbiquitousItem == true,
+           resourceValues?.isRegularFile == true,
+           let logical = resourceValues?.fileSize, logical > 0,
+           (resourceValues?.totalFileAllocatedSize ?? 1) == 0 {
+            return true
+        }
+        return false
+    }
+
+    /// 递归计算某个目录或包的大小（字节），支持中途取消，并自动跳过云盘未下载占位文件。
     static func calculateCancellableDirectorySize(at url: URL, shouldCancel: (() -> Bool)? = nil) -> Int64? {
         guard let enumerator = FileManager.default.enumerator(
             at: url,
-            includingPropertiesForKeys: [.totalFileAllocatedSizeKey, .fileSizeKey, .isRegularFileKey],
+            includingPropertiesForKeys: [
+                .totalFileAllocatedSizeKey, .fileSizeKey, .isRegularFileKey,
+                .ubiquitousItemDownloadingStatusKey, .isUbiquitousItemKey
+            ],
             options: []
         ) else { return 0 }
 
@@ -95,7 +130,13 @@ final class BundleSizeCache {
             if checkedCount & 63 == 0, shouldCancel?() == true {
                 return nil
             }
-            let vals = try? fileURL.resourceValues(forKeys: [.totalFileAllocatedSizeKey, .fileSizeKey, .isRegularFileKey])
+            let vals = try? fileURL.resourceValues(forKeys: [
+                .totalFileAllocatedSizeKey, .fileSizeKey, .isRegularFileKey,
+                .ubiquitousItemDownloadingStatusKey, .isUbiquitousItemKey
+            ])
+            if isCloudDataless(url: fileURL, resourceValues: vals) {
+                continue
+            }
             if vals?.isRegularFile == true {
                 if let s = vals?.totalFileAllocatedSize ?? vals?.fileSize {
                     total += Int64(s)

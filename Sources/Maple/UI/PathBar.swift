@@ -134,6 +134,7 @@ final class PathBar: NSView {
     private var itemAreas: [NSTrackingArea] = []
     /// 编辑态下的本地鼠标监听：点到地址栏以外的地方就退出编辑。
     private var editingMonitor: Any?
+    private let notifications = NotificationBag()
     /// 最右侧的收藏星标（鼠标移到地址栏上时才出现）。
     private let starButton = FavoriteStarButton()
 
@@ -241,7 +242,7 @@ final class PathBar: NSView {
         }
         addSubview(starButton)
 
-        NotificationCenter.default.addObserver(forName: .favoritesDidChange, object: nil, queue: .main) { [weak self] _ in
+        notifications.observe(name: .favoritesDidChange) { [weak self] _ in
             self?.refreshFavoriteState()
         }
 

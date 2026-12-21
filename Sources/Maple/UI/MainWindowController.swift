@@ -617,6 +617,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, QLPrevie
         chrome.searchButton.target = self
         chrome.searchButton.action = #selector(showSearchPanelClicked(_:))
 
+        chrome.cleanerButton.target = self
+        chrome.cleanerButton.action = #selector(showCleanerAction)
+
         chrome.moreButton.target = self
         chrome.moreButton.action = #selector(showActionMenu(_:))
 
@@ -819,6 +822,24 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, QLPrevie
             return
         }
         openSearchPanel(isCurrentFolder: false)
+    }
+
+    // MARK: - 空间清理
+
+    @objc func showCleanerAction() {
+        let target: URL?
+        if let p = pane(), !p.isVirtualView {
+            target = p.activeDirectoryURL
+        } else {
+            target = nil
+        }
+        CleanerWindowController.shared.show(targetFolder: target) { [weak self] url in
+            guard let self else { return }
+            self.window?.makeKeyAndOrderFront(nil)
+            if let pane = self.workspace.focusedPane ?? self.workspace.panes.first {
+                pane.locate(url)
+            }
+        }
     }
 
     // MARK: - 显示选项 Popover

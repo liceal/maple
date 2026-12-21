@@ -942,6 +942,7 @@ final class BrowserColumn: NSView, NSTableViewDataSource, NSTableViewDelegate {
 
     private let table = KeyTableView()
     private let scroll = ColumnScrollView()
+    private let notifications = NotificationBag()
     private let dropHighlightView = DropTargetOverlay()
     private weak var highlightedDropRowView: NSTableRowView?
 
@@ -1040,7 +1041,7 @@ final class BrowserColumn: NSView, NSTableViewDataSource, NSTableViewDelegate {
             }
         }
 
-        NotificationCenter.default.addObserver(forName: .zebraStripesDidChange, object: nil, queue: .main) { [weak self] _ in
+        notifications.observe(name: .zebraStripesDidChange) { [weak self] _ in
             guard let self else { return }
             self.table.usesAlternatingRowBackgroundColors = AppSettings.showZebraStripes
             self.table.enumerateAvailableRowViews { rowView, _ in

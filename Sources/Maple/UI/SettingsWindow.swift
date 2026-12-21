@@ -62,6 +62,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTableViewDat
     private var sidebarPanelScrollView: OverlayScrollView?
     private var sidebarPanelStack: NSStackView?
     private var isUpdatingSidebarPanel = false
+    private let notifications = NotificationBag()
 
     // MARK: - 分类列表定义
     struct CategoryItem {
@@ -145,26 +146,26 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTableViewDat
         window.isReleasedWhenClosed = false
         window.delegate = self
         buildUI()
-        NotificationCenter.default.addObserver(forName: .sidebarIconStyleDidChange, object: nil, queue: .main) { [weak self] _ in
+        notifications.observe(name: .sidebarIconStyleDidChange) { [weak self] _ in
             self?.syncDisplayControls()
         }
-        NotificationCenter.default.addObserver(forName: .sidebarIconSizeDidChange, object: nil, queue: .main) { [weak self] _ in
+        notifications.observe(name: .sidebarIconSizeDidChange) { [weak self] _ in
             self?.syncDisplayControls()
         }
-        NotificationCenter.default.addObserver(forName: .languageDidChange, object: nil, queue: .main) { [weak self] _ in
+        notifications.observe(name: .languageDidChange) { [weak self] _ in
             self?.handleLanguageDidChange()
         }
-        NotificationCenter.default.addObserver(forName: .defaultFileManagerDidChange, object: nil, queue: .main) { [weak self] _ in
+        notifications.observe(name: .defaultFileManagerDidChange) { [weak self] _ in
             self?.updateDefaultManagerStatus()
         }
         for name in [Notification.Name.sidebarItemsVisibilityDidChange, .favoritesDidChange, .tagsDidChange] {
-            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            notifications.observe(name: name) { [weak self] _ in
                 self?.refreshSidebarPanelIfNeeded()
             }
         }
         let wsCenter = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
-            wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            notifications.observe(on: wsCenter, name: name) { [weak self] _ in
                 self?.refreshSidebarPanelIfNeeded()
             }
         }

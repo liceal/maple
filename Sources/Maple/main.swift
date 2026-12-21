@@ -456,6 +456,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(fileMenu, "在终端中打开", #selector(terminalAction), "t", [.command, .option])
         add(fileMenu, "在 Finder 中显示", #selector(revealAction), "r", [.command, .shift])
         fileMenu.addItem(.separator())
+        add(fileMenu, "空间清理…", #selector(showCleanerAction), "", [])
         add(fileMenu, "刷新", #selector(refreshAction), "r", [.command])
         fileMenu.addItem(.separator())
         add(fileMenu, "显示简介", #selector(infoAction), "i", [.command])
@@ -768,6 +769,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         activeController?.showDisplayOptions()
     }
 
+    @objc private func showCleanerAction() {
+        if let ctrl = activeController {
+            ctrl.showCleanerAction()
+        } else {
+            CleanerWindowController.shared.show(targetFolder: nil) { [weak self] url in
+                let ctrl = self?.activeController ?? self?.createMainWindow(openURL: url.deletingLastPathComponent())
+                ctrl?.window?.makeKeyAndOrderFront(nil)
+                ctrl?.pane()?.locate(url)
+            }
+        }
+    }
+
     @objc private func showSettingsAction() {
         showSettings(category: nil)
     }
@@ -834,6 +847,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 // MARK: - 启动
+
+#if DEBUG
+if CommandLine.arguments.contains("--run-cleaner-self-test") {
+    CleanerSelfTest.runAndExit()
+}
+#endif
 
 let app = NSApplication.shared
 // 通过 `swift run Maple` 直接运行裸可执行文件（无 .app 包与 Info.plist）时，

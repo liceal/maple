@@ -196,7 +196,7 @@ final class PaneView: NSView, NSMenuDelegate {
     /// 是否处于被清空未选中状态（例如所选标签被删除）
     private(set) var isCleared: Bool = false
     /// 是否处于非真实目录的虚拟视图（标签 / 所有标签 / 共享 / 最近使用 / 已清空）
-    private var isVirtualView: Bool { isTagView || isSharedView || isRecentsView || isCleared }
+    var isVirtualView: Bool { isTagView || isSharedView || isRecentsView || isCleared }
     private var tagPopover: NSPopover?
     var onRequestDeleteTag: ((String) -> Void)?
 
@@ -283,6 +283,9 @@ final class PaneView: NSView, NSMenuDelegate {
 
     // MARK: - 文件监视器与重命名态
     private var directoryWatcher: DirectoryWatcher?
+    private let notifications = NotificationBag()
+    private let directoryRefreshQueue = DispatchQueue(label: "com.maple.pane.refresh", qos: .utility)
+    private var directoryRefreshGeneration: Int = 0
     var isInlineEditing: Bool {
         InlineRenameField.activeField != nil || pathBar.isInlineEditingPath || searchBar.isEditingSearchField
     }
@@ -781,7 +784,7 @@ final class PaneView: NSView, NSMenuDelegate {
             }
         }
 
-        NotificationCenter.default.addObserver(forName: .tagsDidChange, object: nil, queue: .main) { [weak self] _ in
+        notifications.observe(name: .tagsDidChange) { [weak self] _ in
             guard let self else { return }
             if self.isAllTagsMode {
                 self.allTagsColumn.reload(selecting: self.tagName, forceSpotlightRefresh: true)
@@ -796,23 +799,23 @@ final class PaneView: NSView, NSMenuDelegate {
             }
         }
 
-        NotificationCenter.default.addObserver(forName: .filesDidChangeOnDisk, object: nil, queue: .main) { [weak self] _ in
+        notifications.observe(name: .filesDidChangeOnDisk) { [weak self] _ in
             self?.reload()
         }
 
-        NotificationCenter.default.addObserver(forName: .showHiddenFilesDidChange, object: nil, queue: .main) { [weak self] _ in
+        notifications.observe(name: .showHiddenFilesDidChange) { [weak self] _ in
             self?.reload()
         }
 
-        NotificationCenter.default.addObserver(forName: .paneAppearanceDidChange, object: nil, queue: .main) { [weak self] _ in
+        notifications.observe(name: .paneAppearanceDidChange) { [weak self] _ in
             self?.updateFocusVisuals()
         }
 
-        NotificationCenter.default.addObserver(forName: .bottomStatusBarDidChange, object: nil, queue: .main) { [weak self] _ in
+        notifications.observe(name: .bottomStatusBarDidChange) { [weak self] _ in
             self?.updateFocusVisuals()
         }
 
-        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+        notifications.observe(name: NSApplication.didBecomeActiveNotification) { [weak self] _ in
             guard let self, !self.isInlineEditing, NSEvent.pressedMouseButtons == 0 else { return }
             self.reloadIfDirectoryChanged()
         }
@@ -868,6 +871,7 @@ final class PaneView: NSView, NSMenuDelegate {
     }
 
     func reload() {
+        directoryRefreshGeneration &+= 1
         if isSharedView || isRecentsView {
             return
         }
@@ -885,10 +889,61 @@ final class PaneView: NSView, NSMenuDelegate {
             updateDirectoryWatcher()
             return
         }
-        items = FileItem.contents(of: currentURL, showHidden: AppSettings.showHidden)
+        let loaded = FileItem.contents(of: currentURL, showHidden: AppSettings.showHidden)
+        applyLoadedItems(loaded)
+    }
+
+    private func updateDirectoryWatcher() {
+        guard !isVirtualView, currentURL.isFileURL else {
+            directoryWatcher?.stop()
+            directoryWatcher = nil
+            return
+        }
+
+        if let watcher = directoryWatcher, watcher.isWatching(url: currentURL) {
+            return
+        }
+
+        directoryWatcher?.stop()
+        directoryWatcher = DirectoryWatcher(url: currentURL) { [weak self] in
+            guard let self else { return }
+            guard !self.isInlineEditing, NSEvent.pressedMouseButtons == 0 else { return }
+            self.reloadIfDirectoryChanged()
+        }
+    }
+
+    /// 供后台目录监听与窗口切回前台调用：在后台串行队列扫描当前目录并与现有快照比对，
+    /// 避免大目录同步 `getxattr` 阻塞主线程，同时仅在内容实际变化时才刷新 UI，不冲掉列表选中焦点。
+    private func reloadIfDirectoryChanged() {
+        guard !isVirtualView else { return }
+        let targetURL = currentURL
+        let targetPath = targetURL.standardizedFileURL.path
+        let showHidden = AppSettings.showHidden
+        let oldSnapshot = items
+        directoryRefreshGeneration &+= 1
+        let expectedGen = directoryRefreshGeneration
+
+        directoryRefreshQueue.async { [weak self] in
+            let fresh = FileItem.contents(of: targetURL, showHidden: showHidden)
+            if Self.itemsHaveSameSnapshot(oldSnapshot, fresh) {
+                return
+            }
+            DispatchQueue.main.async {
+                guard let self,
+                      !self.isVirtualView,
+                      !self.isInlineEditing,
+                      NSEvent.pressedMouseButtons == 0,
+                      self.directoryRefreshGeneration == expectedGen,
+                      self.currentURL.standardizedFileURL.path == targetPath else { return }
+                self.applyLoadedItems(fresh)
+            }
+        }
+    }
+
+    private func applyLoadedItems(_ loadedItems: [FileItem]) {
+        items = loadedItems
         applyOrganization()
         updateDirectoryWatcher()
-        // 目录内容可能变了（例如刚新建文件夹），重新判断地址栏箭头是否置灰
         pathBar.invalidateFolderCache()
         refreshPathBar()
         if items.isEmpty {
@@ -913,36 +968,6 @@ final class PaneView: NSView, NSMenuDelegate {
         updateNavigationButtons()
         updateStatus()
         updatePreviewContent()
-    }
-
-    private func updateDirectoryWatcher() {
-        guard !isVirtualView, currentURL.isFileURL else {
-            directoryWatcher?.stop()
-            directoryWatcher = nil
-            return
-        }
-
-        if let watcher = directoryWatcher, watcher.isWatching(url: currentURL) {
-            return
-        }
-
-        directoryWatcher?.stop()
-        directoryWatcher = DirectoryWatcher(url: currentURL) { [weak self] in
-            guard let self else { return }
-            guard !self.isInlineEditing, NSEvent.pressedMouseButtons == 0 else { return }
-            self.reloadIfDirectoryChanged()
-        }
-    }
-
-    /// 供后台目录监听与窗口切回前台调用：仅当当前目录文件列表实际发生变化时才刷新视图，
-    /// 避免深层子目录写入日志/缓存触发 FSEvents 导致列表反复 `reloadData()` 冲掉选中焦点。
-    private func reloadIfDirectoryChanged() {
-        guard !isSharedView, !isRecentsView, !isCleared, tagName == nil else { return }
-        let fresh = FileItem.contents(of: currentURL, showHidden: AppSettings.showHidden)
-        if Self.itemsHaveSameSnapshot(items, fresh) {
-            return
-        }
-        reload()
     }
 
     private static func itemsHaveSameSnapshot(_ lhs: [FileItem], _ rhs: [FileItem]) -> Bool {
@@ -2094,7 +2119,12 @@ final class PaneView: NSView, NSMenuDelegate {
 
     /// 定位到某文件/子文件夹所在的父目录并高亮选中它（搜索/最近使用/标签结果用）。
     func locateContainingFolder(of item: FileItem) {
-        let target = item.url.standardizedFileURL
+        locate(item.url)
+    }
+
+    /// 定位到任意文件或文件夹：切到其所在父目录并高亮选中它（用于搜索/清理/标签跳转）。
+    func locate(_ url: URL) {
+        let target = url.standardizedFileURL
         let parent = target.deletingLastPathComponent().standardizedFileURL
         guard FileManager.default.fileExists(atPath: target.path) else { return }
         activate()
@@ -3466,6 +3496,9 @@ final class PaneView: NSView, NSMenuDelegate {
             if isFolder {
                 add(menu, "在新标签页中打开", #selector(contextOpenInNewTab))
                 add(menu, "在新窗格中打开", #selector(contextOpenInOtherPane))
+                if !inTrash {
+                    add(menu, "清理此文件夹…", #selector(contextCleanFolder))
+                }
             }
             if targetItems.count == 1 {
                 let targetItem = targetItems[0]
@@ -3742,6 +3775,15 @@ final class PaneView: NSView, NSMenuDelegate {
     @objc private func contextLocateContainingFolder() {
         guard let item = effectiveContextItems.first else { return }
         locateContainingFolder(of: item)
+    }
+
+    @objc private func contextCleanFolder() {
+        guard let item = effectiveContextItems.first, item.isNavigable else { return }
+        CleanerWindowController.shared.show(targetFolder: item.url) { [weak self] url in
+            guard let self else { return }
+            self.window?.makeKeyAndOrderFront(nil)
+            self.locate(url)
+        }
     }
 
     @objc private func toggleTagFromMenu(_ sender: NSMenuItem) {

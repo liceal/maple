@@ -123,6 +123,77 @@ enum Theme {
         return combined
     }
 
+    /// 生成指定颜色的 SF Symbol 非模板位图（基于现代 `NSImage(size:flipped:drawingHandler:)`，无已弃用 `lockFocus` 与强制类型转换）。
+    static func tintedSymbol(_ name: String,
+                             size: CGFloat = 13,
+                             weight: NSFont.Weight = .regular,
+                             color: NSColor) -> NSImage? {
+        guard let sym = symbol(name, size: size, weight: weight) else { return nil }
+        let imgSize = sym.size
+        guard imgSize.width > 0, imgSize.height > 0 else { return nil }
+        let result = NSImage(size: imgSize, flipped: false) { rect in
+            sym.draw(in: rect)
+            color.set()
+            rect.fill(using: .sourceAtop)
+            return true
+        }
+        result.isTemplate = false
+        return result
+    }
+
+    /// 粗壮醒目的原生风格矢量扫把模板图标（全版本 macOS 11+ 通用，自动适配浅/深色与工具栏失焦态）。
+    static func broomImage(size: CGFloat = 16) -> NSImage {
+        let imgSize = NSSize(width: size, height: size)
+        let image = NSImage(size: imgSize, flipped: false) { _ in
+            let s = size / 16.0
+            NSColor.black.setStroke()
+            NSColor.black.setFill()
+
+            // 1. 粗壮长柄（右上斜插至束口中心）
+            let handle = NSBezierPath()
+            handle.lineWidth = 2.4 * s
+            handle.lineCapStyle = .round
+            handle.move(to: NSPoint(x: 13.7 * s, y: 13.7 * s))
+            handle.line(to: NSPoint(x: 8.1 * s, y: 8.1 * s))
+            handle.stroke()
+
+            // 2. 粗实束口环带（垂直于把柄，视觉稳重）
+            let collar = NSBezierPath()
+            collar.lineWidth = 2.25 * s
+            collar.lineCapStyle = .round
+            collar.move(to: NSPoint(x: 5.3 * s, y: 10.3 * s))
+            collar.line(to: NSPoint(x: 10.3 * s, y: 5.3 * s))
+            collar.stroke()
+
+            // 3. 饱满实心扇形刷头（带两道清晰的刷毛切口，16pt 工具栏与 22pt 徽章均清晰利落）
+            let head = NSBezierPath()
+            head.lineJoinStyle = .round
+            head.move(to: NSPoint(x: 4.5 * s, y: 8.9 * s))
+            head.curve(to: NSPoint(x: 1.35 * s, y: 4.75 * s),
+                       controlPoint1: NSPoint(x: 2.55 * s, y: 7.75 * s),
+                       controlPoint2: NSPoint(x: 1.55 * s, y: 6.25 * s))
+            // 底部刷毛齿 1
+            head.line(to: NSPoint(x: 2.65 * s, y: 3.65 * s))
+            head.line(to: NSPoint(x: 4.35 * s, y: 5.35 * s))
+            head.line(to: NSPoint(x: 3.35 * s, y: 3.05 * s))
+            // 底部刷毛齿 2
+            head.line(to: NSPoint(x: 4.35 * s, y: 2.25 * s))
+            head.line(to: NSPoint(x: 5.95 * s, y: 3.85 * s))
+            head.line(to: NSPoint(x: 5.05 * s, y: 1.65 * s))
+            // 右侧收拢回束口
+            head.line(to: NSPoint(x: 5.75 * s, y: 1.25 * s))
+            head.curve(to: NSPoint(x: 8.9 * s, y: 4.5 * s),
+                       controlPoint1: NSPoint(x: 7.3 * s, y: 1.95 * s),
+                       controlPoint2: NSPoint(x: 8.35 * s, y: 3.1 * s))
+            head.close()
+            head.fill()
+
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
     /// 缓存从 Bundle / Resources 加载的特殊目录彩色图标（含 24x24 @1x 与 48x48 @2x）及按尺寸缩放后的副本。
     private static var specialIconCache: [String: NSImage] = [:]
     private static var sizedIconCache: [String: NSImage] = [:]

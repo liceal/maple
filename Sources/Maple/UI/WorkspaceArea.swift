@@ -171,6 +171,7 @@ final class WorkspaceArea: NSView {
     private var dividers: [SplitterView] = []
     /// 点击切焦点的本地事件监听。
     private var clickMonitor: Any?
+    private let notifications = NotificationBag()
 
     var onFocusChange: ((PaneView) -> Void)?
     var onQuickLook: ((PaneView) -> Void)?
@@ -194,7 +195,7 @@ final class WorkspaceArea: NSView {
         loadSplits()
         rebuildPanes()
         rebuildDividers()
-        NotificationCenter.default.addObserver(forName: .paneAppearanceDidChange, object: nil, queue: .main) { [weak self] _ in
+        notifications.observe(name: .paneAppearanceDidChange) { [weak self] _ in
             self?.needsLayout = true
             self?.needsDisplay = true
             self?.layoutSubtreeIfNeeded()

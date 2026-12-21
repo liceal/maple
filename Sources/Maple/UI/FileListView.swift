@@ -29,6 +29,7 @@ final class FileListView: NSView {
         }
     }
     fileprivate var sizeScope = SizeCalculationScope()
+    private let notifications = NotificationBag()
     var onDropFiles: (([URL], URL, Bool) -> Void)?
 
     /// 搜索/跨目录视图时允许鼠标悬停行右侧显示「定位到所在文件夹」小按钮
@@ -446,7 +447,7 @@ final class FileListView: NSView {
             self?.toggleGroupCollapse(title: title)
         }
 
-        NotificationCenter.default.addObserver(forName: .zebraStripesDidChange, object: nil, queue: .main) { [weak self] _ in
+        notifications.observe(name: .zebraStripesDidChange) { [weak self] _ in
             guard let self else { return }
             self.outline.usesAlternatingRowBackgroundColors = AppSettings.showZebraStripes
             self.outline.enumerateAvailableRowViews { rowView, _ in
@@ -2983,118 +2984,19 @@ private final class GroupRowCell: NSTableCellView {
 }
 
 /// 列表行右侧悬浮定位按钮：无灰底，悬停图标变浅蓝色、按下变深蓝色，并显示手型光标。
-private final class HoverLocateButton: NSButton {
-    private var tracking: NSTrackingArea?
-    private var isHovered = false {
-        didSet {
-            guard oldValue != isHovered else { return }
-            updateAppearance()
-        }
-    }
-    private var isPressed = false {
-        didSet {
-            guard oldValue != isPressed else { return }
-            updateAppearance()
-        }
-    }
-    var isEmphasizedRow = false {
-        didSet { updateAppearance() }
-    }
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        updateAppearance()
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        tracking = area
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        isHovered = true
-        NSCursor.pointingHand.set()
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        isHovered = false
-        NSCursor.arrow.set()
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        isPressed = true
-        defer { isPressed = false }
-        guard let window else { return }
-        while true {
-            guard let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) else { break }
-            let local = convert(next.locationInWindow, from: nil)
-            let inside = bounds.contains(local)
-            isPressed = inside
-            if next.type == .leftMouseUp {
-                if inside, let action {
-                    sendAction(action, to: target)
-                }
-                break
-            }
-        }
-    }
-
-    override var isHidden: Bool {
-        didSet {
-            if isHidden {
-                isHovered = false
-                isPressed = false
-            }
-        }
-    }
-
-    private func updateAppearance() {
-        if isPressed {
-            contentTintColor = isEmphasizedRow
-                ? NSColor(srgbRed: 0.08, green: 0.25, blue: 0.58, alpha: 1.0)
-                : NSColor(srgbRed: 0.0, green: 0.36, blue: 0.82, alpha: 1.0)
-        } else if isHovered {
-            contentTintColor = isEmphasizedRow
-                ? NSColor(srgbRed: 0.72, green: 0.89, blue: 1.0, alpha: 1.0)
-                : NSColor.systemBlue.withAlphaComponent(0.88)
-        } else {
-            contentTintColor = isEmphasizedRow
-                ? NSColor.white.withAlphaComponent(0.9)
-                : .secondaryLabelColor
-        }
+private final class HoverLocateButton: InteractiveTintButton {
+    override func handleInteractionStateChanged() {
+        contentTintColor = resolvedInteractiveColor(normalEmphasizedAlpha: 0.9)
     }
 }
 
 /// 列表大小列可点击的 `--` 按钮：铺满整个「大小」列区域，平时右对齐显示灰色 `--`；
-/// 鼠标移入该行大小列时自动切换为右侧刷新/计算图标（浅蓝悬停、深蓝按下、手型光标），点击触发计算文件夹大小。
-private final class ClickableSizeDashButton: NSButton {
-    private var tracking: NSTrackingArea?
-    private let calcIcon = Theme.symbol("arrow.clockwise", size: 11.5, weight: .medium)
-    private var isHovered = false {
-        didSet {
-            guard oldValue != isHovered else { return }
-            needsDisplay = true
-        }
-    }
-    private var isPressed = false {
-        didSet {
-            guard oldValue != isPressed else { return }
-            needsDisplay = true
-        }
-    }
-    var isEmphasizedRow = false {
-        didSet { needsDisplay = true }
-    }
+/// 鼠标移入该行大小列时自动切换为右侧预缓存刷新/计算图标（浅蓝悬停、深蓝按下、手型光标），点击触发计算文件夹大小。
+private final class ClickableSizeDashButton: InteractiveTintButton {
+    private static let hoverNormalIcon = Theme.tintedSymbol("arrow.clockwise", size: 11.5, weight: .medium, color: NSColor.systemBlue.withAlphaComponent(0.9))
+    private static let hoverEmphasizedIcon = Theme.tintedSymbol("arrow.clockwise", size: 11.5, weight: .medium, color: NSColor(srgbRed: 0.72, green: 0.89, blue: 1.0, alpha: 1.0))
+    private static let pressNormalIcon = Theme.tintedSymbol("arrow.clockwise", size: 11.5, weight: .medium, color: NSColor(srgbRed: 0.0, green: 0.36, blue: 0.82, alpha: 1.0))
+    private static let pressEmphasizedIcon = Theme.tintedSymbol("arrow.clockwise", size: 11.5, weight: .medium, color: NSColor(srgbRed: 0.08, green: 0.25, blue: 0.58, alpha: 1.0))
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -3105,88 +3007,29 @@ private final class ClickableSizeDashButton: NSButton {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        tracking = area
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        isHovered = true
-        NSCursor.pointingHand.set()
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        isHovered = false
-        NSCursor.arrow.set()
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        isPressed = true
-        defer { isPressed = false }
-        guard let window else { return }
-        while true {
-            guard let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) else { break }
-            let local = convert(next.locationInWindow, from: nil)
-            let inside = bounds.contains(local)
-            isPressed = inside
-            if next.type == .leftMouseUp {
-                if inside, let action {
-                    sendAction(action, to: target)
-                }
-                break
-            }
-        }
-    }
-
-    override var isHidden: Bool {
-        didSet {
-            if isHidden {
-                isHovered = false
-                isPressed = false
-            }
-        }
+    override func handleInteractionStateChanged() {
+        needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
         if isHovered || isPressed {
-            guard let icon = calcIcon else { return }
-            let tint: NSColor
+            let icon: NSImage?
             if isPressed {
-                tint = isEmphasizedRow
-                    ? NSColor(srgbRed: 0.08, green: 0.25, blue: 0.58, alpha: 1.0)
-                    : NSColor(srgbRed: 0.0, green: 0.36, blue: 0.82, alpha: 1.0)
+                icon = isEmphasizedRow ? Self.pressEmphasizedIcon : Self.pressNormalIcon
             } else {
-                tint = isEmphasizedRow
-                    ? NSColor(srgbRed: 0.72, green: 0.89, blue: 1.0, alpha: 1.0)
-                    : NSColor.systemBlue.withAlphaComponent(0.9)
+                icon = isEmphasizedRow ? Self.hoverEmphasizedIcon : Self.hoverNormalIcon
             }
-            let tinted = icon.copy() as! NSImage
-            tinted.lockFocus()
-            tint.set()
-            NSRect(origin: .zero, size: tinted.size).fill(using: .sourceAtop)
-            tinted.unlockFocus()
-            tinted.isTemplate = false
-
-            let dim = tinted.size
+            guard let icon else { return }
+            let dim = icon.size
             let drawRect = NSRect(
                 x: bounds.maxX - dim.width - 1,
                 y: floor((bounds.height - dim.height) / 2),
                 width: dim.width,
                 height: dim.height
             )
-            tinted.draw(in: drawRect)
+            icon.draw(in: drawRect)
         } else {
-            let color: NSColor = isEmphasizedRow
-                ? NSColor.white.withAlphaComponent(0.85)
-                : .secondaryLabelColor
+            let color = resolvedInteractiveColor(normalEmphasizedAlpha: 0.85)
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: NSFont.systemFont(ofSize: 13),
                 .foregroundColor: color

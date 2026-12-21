@@ -193,15 +193,11 @@ final class PaneSearchBar: NSView, NSTextFieldDelegate {
             let tint = NSColor.systemOrange
             switch mode {
             case .keyword:
-                if let mag = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)?
-                    .withSymbolConfiguration(.init(pointSize: 12.5, weight: .medium)) {
-                    let tinted = Self.tintedImage(mag, color: tint)
+                if let tinted = Theme.tintedSymbol("magnifyingglass", size: 12.5, weight: .medium, color: tint) {
                     tinted.draw(in: NSRect(x: 1, y: 1, width: 14, height: 14))
                 }
             case .wildcard:
-                if let star = NSImage(systemSymbolName: "asterisk", accessibilityDescription: nil)?
-                    .withSymbolConfiguration(.init(pointSize: 12, weight: .bold)) {
-                    let tinted = Self.tintedImage(star, color: tint)
+                if let tinted = Theme.tintedSymbol("asterisk", size: 12, weight: .bold, color: tint) {
                     tinted.draw(in: NSRect(x: 2, y: 1.5, width: 13, height: 13))
                 }
             case .regex:
@@ -217,9 +213,7 @@ final class PaneSearchBar: NSView, NSTextFieldDelegate {
                 str.draw(at: NSPoint(x: x, y: y))
             }
 
-            if let chev = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: 7.5, weight: .semibold)) {
-                let tinted = Self.tintedImage(chev, color: tint)
+            if let tinted = Theme.tintedSymbol("chevron.down", size: 7.5, weight: .semibold, color: tint) {
                 tinted.draw(in: NSRect(x: 17, y: 4, width: 8, height: 7))
             }
             return true
@@ -232,16 +226,6 @@ final class PaneSearchBar: NSView, NSTextFieldDelegate {
         optionsButton.image = Self.makeSearchOptionsIcon(for: options.matchMode)
         inputField.placeholderString = options.matchMode.placeholder
         optionsButton.toolTip = "\(options.matchMode.title) · \("搜索选项".localized)"
-    }
-
-    private static func tintedImage(_ image: NSImage, color: NSColor) -> NSImage {
-        let copy = image.copy() as! NSImage
-        copy.lockFocus()
-        color.set()
-        NSRect(origin: .zero, size: copy.size).fill(using: .sourceAtop)
-        copy.unlockFocus()
-        copy.isTemplate = false
-        return copy
     }
 
     func focusField() {
